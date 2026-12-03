@@ -1,0 +1,104 @@
+# Chủ đề 5: Tự động hóa Đối soát Tài chính & Thu hồi Công nợ Doanh nghiệp (ERPNext v15 + AI Agent)
+
+Dự án hoàn chỉnh cho **Giữa kỳ (Nghiên cứu & Mô phỏng ERPNext)** và **Cuối kỳ (Tích hợp ERPNext + AI Agent)**, xây dựng đúng theo kiến trúc 3 lớp Frappe Framework, DocType và Bench (`01-frappe-framework.svg`, `02-doctype.svg`, `03-bench.svg`).
+
+---
+
+## 1. Kiến trúc Hệ thống (Single Source of Truth = ERPNext)
+
+- **Frappe / ERPNext v15 (Docker Stack · `http://localhost:8080`)**:
+  - Lưu trữ toàn bộ chứng từ kế toán chuẩn (`Company` VND, `Customer`, `Supplier`, `Sales Invoice` kèm `Payment Schedule`, `Purchase Invoice`, `Payment Entry`, `Bank Account`, `Bank Transaction`, `Project`, `Cost Center`, `Budget`).
+  - Cài đặt **2 Custom DocType mở rộng** ngay trong ERPNext (`frappe_app/debt_collection/`):
+    - `Debt Follow Up`: `customer`, `invoice`, `status`, `assigned_to`, `promise_date`, `dispute_reason`, `credit_score`, `risk_tier`, `recommended_tone`, `overdue_days`, `outstanding_amount`, `reminder_events`.
+    - `Reminder Event` (Child Table): `tone_level`, `subject`, `draft_body`, `ai_rationale`, `ai_provider`, `approved_by`, `approved_at`, `checked_at`, `balance_at_check`, `send_key`, `sent_at`, `outcome`.
+  - **Nguyên tắc kiểm soát kế toán**: Không bao giờ dùng phản hồi AI làm số dư kế toán. Mọi số dư phải thu/phải trả, phân bổ thanh toán và đối soát đều được hạch toán trực tiếp trên ERPNext.
+- **External AI Agent & Financial Automation Backend (FastAPI · `http://localhost:8000`)**:
+  - Kết nối ERPNext qua Frappe REST API (Token/Session Auth).
+  - **Đối soát Ngân hàng tự động**: Nhập sao kê CSV Vietcombank → ERPNext `Bank Transaction` → Chấm điểm khớp chứng từ AR/AP (`EXACT`, `PARTIAL`, ngoại lệ) → Kế toán xác nhận tạo `Payment Entry` & liên kết `Bank Transaction Payments`.
+  - **Chấm điểm Tín nhiệm Khách nợ (Credit Scoring 0–100, Hạng A–D)**: Phân tích tỷ lệ thanh toán đúng hạn, số ngày trễ trung bình, tuổi nợ quá hạn, tỷ lệ sử dụng hạn mức tín dụng và lịch sử thất hứa cam kết trực tiếp từ ERPNext.
+  - **AI Agent Soạn thư Nhắc nợ 4 Cấp độ Ngôn ngữ**:
+    - `SOFT` (Cấp 1 – Mềm dẻo, thiện chí)
+    - `FIRM` (Cấp 2 – Chuyên nghiệp, rõ ràng, ghi nhận thanh toán từng phần)
+    - `WARNING` (Cấp 3 – Cảnh báo nghiêm khắc, hạn 48h & cảnh báo khóa hạn mức)
+    - `ESCALATED` (Cấp 4 – Cảnh báo cuối & chuyển bộ phận pháp chế)
+    - Hỗ trợ **Google Gemini (`google-genai` SDK, `gemini-4-hydrogen`)** khi cấu hình `GEMINI_API_KEY`, và tích hợp sẵn **Vietnamese Financial NLG Engine Fallback** chạy hoàn chỉnh 100% không cần API key.
+  - **Kiểm soát An toàn trước khi Gửi (Guardrails & Human-in-the-Loop)**:
+    - Tự động tạm dừng nếu hóa đơn đang **Tranh chấp (`dispute_reason`)** hoặc còn hạn **Cam kết thanh toán (`promise_date`)**.
+    - **Kiểm tra số dư trực tiếp (`checked_at`, `balance_at_check`)** ngay trước khi gửi SMTP: nếu khách vừa thanh toán/đối soát (`outstanding_amount == 0`), hệ thống lập tức hủy gửi (`Skipped - Paid`) và đóng hồ sơ!
+    - **Chống gửi trùng (`send_key`)** theo idempotency key.
+- **Mailpit SMTP Sandbox (`http://localhost:8025`)**: Nhận và hiển thị trực quan 100% email HTML/Text nhắc nợ đã gửi để demo sống động.
+- **React Financial & AI Control Tower (`http://localhost:5173`)**: Dashboard trực quan bằng tiếng Việt với 6 phân hệ đầy đủ cho Giữa kỳ & Cuối kỳ.
+
+---
+
+## 2. Cấu trúc Thư mục Dự án
+
+```text
+d:\University\httt\
+├── docker-compose.yml              # ERPNext v15 (MariaDB + Redis + Backend + Frontend + Scheduler + Worker) + Mailpit
+├── .env / .env.example             # Cấu hình kết nối ERPNext, SMTP Mailpit, Gemini API Key (tùy chọn)
+├── start.ps1                       # Script khởi động nhanh toàn bộ hệ thống trên Windows
+├── erpnext_setup/
+│   ├── seed_erpnext.py             # Tự động hoàn tất Setup Wizard, cài Custom DocTypes & nạp dữ liệu doanh nghiệp VND
+│   └── sample_statements/          # File sao kê Vietcombank mẫu khớp mã hóa đơn ERPNext thực tế
+├── frappe_app/
+│   └── debt_collection/            # Định nghĩa Frappe Custom App (Debt Follow Up & Reminder Event JSON + hooks.py)
+├── backend/                        # FastAPI AI Agent & ERPNext REST Connector (port 8000)
+└── frontend/                       # React + TypeScript + Tailwind + Recharts Dashboard (port 5173)
+```
+
+---
+
+## 3. Hướng dẫn Chạy Dự án
+
+### Cách nhanh nhất (1 lệnh PowerShell)
+```powershell
+.\start.ps1
+```
+
+### Hoặc chạy từng bước thủ công
+1. **Khởi động ERPNext v15 & Mailpit:**
+   ```powershell
+   docker compose up -d
+   ```
+2. **Nạp cấu hình doanh nghiệp VND, Custom DocTypes & dữ liệu mô phỏng (chạy idempotent):**
+   ```powershell
+   backend\.venv\Scripts\python.exe erpnext_setup\seed_erpnext.py
+   ```
+3. **Chạy FastAPI AI Agent Backend:**
+   ```powershell
+   cd backend
+   .\.venv\Scripts\uvicorn.exe app.main:app --host 0.0.0.0 --port 8000 --reload
+   ```
+4. **Chạy React Dashboard:**
+   ```powershell
+   cd frontend
+   npm run dev
+   ```
+
+### Địa chỉ truy cập
+| Dịch vụ | URL | Tài khoản |
+|---|---|---|
+| **Control Tower Dashboard (React)** | http://localhost:5173 | Truy cập trực tiếp |
+| **ERPNext v15 Desk (Nguồn chuẩn)** | http://localhost:8080 | `Administrator` / `admin` |
+| **Mailpit Email Inbox (Xem thư gửi)** | http://localhost:8025 | Không cần đăng nhập |
+| **FastAPI Swagger API Docs** | http://localhost:8000/docs | Không cần đăng nhập |
+
+---
+
+## 4. Kịch bản Demo Giữa kỳ & Cuối kỳ
+
+### Phần A – Giữa kỳ (Nghiên cứu & Mô phỏng ERPNext)
+1. **Hóa đơn & AR/AP**: Tab *Hóa đơn AR/AP* → kiểm tra danh sách `Sales Invoice` (gồm hóa đơn chia kỳ `Payment Schedule 50/50` và hóa đơn đã thu một phần của Minh Phát) và `Purchase Invoice`. Bấm mã chứng từ để mở thẳng trên ERPNext Desk.
+2. **Tự động Đối soát Ngân hàng**: Tab *Đối soát Ngân hàng* → bấm **Nạp Sao kê Vietcombank Mẫu** → xem hệ thống khớp tự động giao dịch An Phát (95%), thu từng phần Minh Phát, chi trả NCC VietCloud, khớp Hoàng Long theo tên + số tiền và tách riêng 1 giao dịch ngoại lệ không rõ mã hóa đơn → bấm **Xác nhận Đối soát** để hạch toán `Payment Entry` & `Bank Transaction Payments` trên ERPNext.
+3. **Phân bổ Ngân sách Dự án**: Tab *Ngân sách Dự án* → xem 3 dự án có `Budget` theo tài khoản chi phí (Dự án AI Debt ở mức cảnh báo >90%). Thử bấm **Ghi nhận chi phí** hoặc **Phân bổ Ngân sách Dự án Mới**.
+
+### Phần B – Cuối kỳ (Tích hợp ERPNext + AI Agent Thu hồi Công nợ)
+1. **Chấm điểm Uy tín & Chọn Ngôn ngữ**: Tab *AI Thu hồi Công nợ* → đối chiếu:
+   - **Cty CP Công nghệ An Phát** (Hạng A, lịch sử trả đúng hạn 100%, mới trễ 6 ngày) → AI chọn **Cấp 1 – Mềm dẻo**.
+   - **Cty TNHH Logistics Minh Phát** (Hạng B, đã trả 20tr/80tr, trễ 19 ngày) → AI chọn **Cấp 2 – Chuyên nghiệp**, nhắc rõ phần đã thanh toán.
+   - **Cty CP Xây dựng Đại Nam** (Hạng C, lịch sử trả chậm 26 ngày, quá hạn 38 ngày) → AI chọn **Cấp 3 – Cảnh báo nghiêm khắc**.
+   - **Cty CP Đầu tư Hưng Thịnh Group** (Hạng D, thất hứa cam kết, quá hạn 68 ngày) → AI chọn **Cấp 4 – Cảnh báo cuối / Pháp chế**.
+2. **Guardrail Tranh chấp**: Chọn **Cty TNHH Thiết bị Y tế Tâm Đức** → hệ thống tự động tạm dừng nhắc nợ do đang có tranh chấp nghiệm thu.
+3. **Phê duyệt, Kiểm tra Số dư trực tiếp & Gửi Email**: Chọn hóa đơn → bấm **AI Tự chọn Giọng & Soạn thư** → rà soát/chỉnh sửa → bấm **Phê duyệt, Xác minh Số dư & Gửi Email** → mở `http://localhost:8025` xem email HTML đã gửi và kiểm tra bảng con `Reminder Event` ngay trong DocType `Debt Follow Up` trên ERPNext!
+4. **Kiểm chứng Chặn gửi khi vừa Đối soát xong**: Đối soát khoản 55 triệu của **Hoàng Long** ở tab *Đối soát Ngân hàng*, sau đó thử bấm gửi thư cho Hoàng Long → hệ thống kiểm tra số dư trực tiếp từ ERPNext (= 0 VND) và tự động hủy gửi (`Skipped - Paid`).
