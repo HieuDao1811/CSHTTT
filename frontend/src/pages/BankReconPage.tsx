@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowDownLeft, ArrowUpRight, CheckCircle2, ExternalLink, FileSpreadsheet, RefreshCw, Sparkles, Upload } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, CheckCircle2, ExternalLink, FileSpreadsheet, RefreshCw, Sparkles, Upload, Zap } from 'lucide-react'
 import { api } from '../api/client'
 import type { BankTransaction } from '../types'
 import { formatVND } from '../utils/format'
 
 export default function BankReconPage() {
   const [txs, setTxs] = useState<BankTransaction[]>([])
+  const [openInvoices, setOpenInvoices] = useState<{ ar: any[]; ap: any[] }>({ ar: [], ap: [] })
+  const [manualPick, setManualPick] = useState<Record<string, string>>({})
   const [summary, setSummary] = useState<any>({})
   const [loading, setLoading] = useState(true)
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -15,13 +17,51 @@ export default function BankReconPage() {
   const load = async () => {
     setLoading(true)
     try {
-      const res = await api.getBankTransactions()
+      const [res, openRes] = await Promise.all([api.getBankTransactions(), api.getOpenInvoicesForRecon()])
       setTxs(res.transactions)
       setSummary(res.summary)
+      setOpenInvoices(openRes)
     } catch (e: any) {
       setNotice(`Lỗi tải Bank Transactions: ${e.message}`)
     } finally {
       setLoading(false)
+    }
+  }
+
+  const handleAutoReconcile = async () => {
+    setLoading(true)
+    try {
+      const res = await api.autoReconcile()
+      setNotice(
+        `Đối soát tự động theo ERPNext Reconciliation Rule: Đã hạch toán ${res.reconciled_count} giao dịch khớp rõ, giữ lại ${res.held_for_review_count} giao dịch chênh lệch / thiếu chứng từ để kế toán kiểm tra.`
+      )
+      await load()
+    } catch (err: any) {
+      setNotice(`Lỗi auto-reconcile: ${err.message}`)
+      setLoading(false)
+    }
+  }
+
+  const handleManualReconcile = async (tx: BankTransaction) => {
+    const invName = manualPick[tx.name]
+    if (!invName) return
+    const list = tx.direction === 'IN' ? openInvoices.ar : openInvoices.ap
+    const target = list.find((i) => i.name === invName)
+    if (!target) return
+    setBusyId(tx.name)
+    try {
+      const res = await api.confirmReconciliation({
+        bank_transaction_name: tx.name,
+        invoice_doctype: target.doctype,
+        invoice_name: target.name,
+        allocated_amount: Math.min(tx.unallocated_amount, target.outstanding_amount),
+      })
+      setNotice(`Đã đối soát ngoại lệ thủ công: ${tx.name} ↔ ${target.name} (${formatVND(res.allocated_amount)}) → ${res.payment_entry}!`)
+      await load()
+    } catch (err: any) {
+      setNotice(`Lỗi đối soát thủ công: ${err.message}`)
+    } finally {
+      setBusyId(null)
     }
   }
 
@@ -87,6 +127,13 @@ export default function BankReconPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={handleAutoReconcile}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700"
+          >
+            <Zap className="h-4 w-4" /> Tự động Đối soát (Theo Rule)
+          </button>
           <button
             onClick={handleLoadSample}
             disabled={loading}
@@ -230,6 +277,11 @@ export default function BankReconPage() {
                               <span className="rounded bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600">
                                 {m.match_type === 'EXACT' ? 'Khớp 100% số dư' : m.match_type === 'PARTIAL' ? 'Thu từng phần' : m.match_type}
                               </span>
+                              {m.matched_rule && (
+                                <span className="rounded bg-sky-100 px-2 py-0.5 font-mono text-[10px] font-semibold text-sky-800">
+                                  Rule: {m.matched_rule}
+                                </span>
+                              )}
                             </div>
                             <div className="mt-1 text-xs text-slate-600">
                               {m.reasons.join(' · ')} · Số dư hóa đơn: <strong>{formatVND(m.outstanding_amount)}</strong> → Phân bổ:{' '}
@@ -247,8 +299,31 @@ export default function BankReconPage() {
                       ))}
                     </div>
                   ) : (
-                    <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
-                      Không tìm thấy chứng từ khớp tự động (ngoại lệ cần kế toán kiểm tra thủ công trên ERPNext — ví dụ chuyển khoản nhầm hoặc thiếu mã hóa đơn).
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-purple-300 bg-purple-50/40 px-3.5 py-2.5 text-xs text-slate-700">
+                      <span>
+                        <strong>Ngoại lệ thiếu chứng từ:</strong> Không tự khớp được theo Rule — Kế toán có thể chọn hóa đơn mở để gán phân bổ thủ công:
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <select
+                          value={manualPick[tx.name] || ''}
+                          onChange={(e) => setManualPick({ ...manualPick, [tx.name]: e.target.value })}
+                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                        >
+                          <option value="">-- Chọn hóa đơn mở trên ERPNext --</option>
+                          {(tx.direction === 'IN' ? openInvoices.ar : openInvoices.ap).map((inv) => (
+                            <option key={inv.name} value={inv.name}>
+                              {inv.name} · {inv.party} ({formatVND(inv.outstanding_amount)})
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          onClick={() => handleManualReconcile(tx)}
+                          disabled={!manualPick[tx.name] || busyId === tx.name}
+                          className="rounded-lg bg-purple-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-purple-700 disabled:opacity-50"
+                        >
+                          Gán & Đối soát
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>

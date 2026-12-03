@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Bot,
   FileText,
@@ -6,11 +6,15 @@ import {
   Landmark,
   LayoutDashboard,
   Settings2,
+  Sliders,
+  UserCheck,
 } from 'lucide-react'
 import BankReconPage from './pages/BankReconPage'
+import CustomerPortalPage from './pages/CustomerPortalPage'
 import DashboardPage from './pages/DashboardPage'
 import DebtAgentPage from './pages/DebtAgentPage'
 import InvoicesPage from './pages/InvoicesPage'
+import PolicyConfigPage from './pages/PolicyConfigPage'
 import ProjectBudgetsPage from './pages/ProjectBudgetsPage'
 import SystemGuidePage from './pages/SystemGuidePage'
 
@@ -20,11 +24,24 @@ const NAV_ITEMS = [
   { id: 'bank', label: 'Đối soát Ngân hàng', badge: 'Giữa kỳ', icon: Landmark },
   { id: 'budgets', label: 'Ngân sách Dự án', badge: 'Giữa kỳ', icon: FolderKanban },
   { id: 'debt-agent', label: 'AI Thu hồi Công nợ', badge: 'Cuối kỳ', icon: Bot },
+  { id: 'portal', label: 'Cổng Khách hàng', badge: '2 chiều', icon: UserCheck },
+  { id: 'policy', label: 'Chính sách & Rule', badge: 'Custom', icon: Sliders },
   { id: 'system', label: 'Hệ thống & Demo', badge: '', icon: Settings2 },
 ]
 
 export default function App() {
   const [tab, setTab] = useState<string>('dashboard')
+  const [portalInvoice, setPortalInvoice] = useState<string | null>(null)
+
+  // Deep-link support from Mailpit HTML reminder emails: http://localhost:5173/?portal=ACC-SINV-...
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const inv = params.get('portal')
+    if (inv) {
+      setPortalInvoice(inv)
+      setTab('portal')
+    }
+  }, [])
 
   return (
     <div className="flex min-h-screen bg-slate-50 text-slate-900">
@@ -67,7 +84,11 @@ export default function App() {
                         ? 'bg-white/20 text-white'
                         : item.badge === 'Cuối kỳ'
                           ? 'bg-indigo-500/20 text-indigo-300'
-                          : 'bg-slate-800 text-slate-400'
+                          : item.badge === '2 chiều'
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : item.badge === 'Custom'
+                              ? 'bg-amber-500/20 text-amber-300'
+                              : 'bg-slate-800 text-slate-400'
                     }`}
                   >
                     {item.badge}
@@ -117,6 +138,8 @@ export default function App() {
           {tab === 'bank' && <BankReconPage />}
           {tab === 'budgets' && <ProjectBudgetsPage />}
           {tab === 'debt-agent' && <DebtAgentPage />}
+          {tab === 'portal' && <CustomerPortalPage initialInvoice={portalInvoice} />}
+          {tab === 'policy' && <PolicyConfigPage />}
           {tab === 'system' && <SystemGuidePage />}
         </main>
       </div>

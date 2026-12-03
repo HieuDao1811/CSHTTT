@@ -41,6 +41,23 @@ export const api = {
   },
   confirmReconciliation: (payload: any) =>
     request<any>('/api/bank-reconciliation/confirm', { method: 'POST', body: JSON.stringify(payload) }),
+  autoReconcile: () =>
+    request<any>('/api/bank-reconciliation/auto-reconcile', { method: 'POST' }),
+  getOpenInvoicesForRecon: () =>
+    request<{ ar: any[]; ap: any[] }>('/api/bank-reconciliation/open-invoices'),
+
+  getDebtPolicy: () => request<any>('/api/policy/debt-policy'),
+  updateDebtPolicy: (payload: any) =>
+    request<any>('/api/policy/debt-policy', { method: 'PUT', body: JSON.stringify(payload) }),
+  getReconRules: () => request<{ rules: any[] }>('/api/policy/reconciliation-rules'),
+  upsertReconRule: (payload: any) =>
+    request<any>('/api/policy/reconciliation-rules', { method: 'POST', body: JSON.stringify(payload) }),
+
+  portalCustomers: () => request<{ customers: any[] }>('/api/portal/customers'),
+  portalCustomer: (customer: string) => request<any>(`/api/portal/customer/${encodeURIComponent(customer)}`),
+  portalInvoice: (invoice: string) => request<any>(`/api/portal/invoice/${encodeURIComponent(invoice)}`),
+  portalRespond: (payload: any) =>
+    request<any>('/api/portal/respond', { method: 'POST', body: JSON.stringify(payload) }),
 
   getProjectBudgets: () =>
     request<{ summary: any; projects: import('../types').ProjectBudgetItem[] }>('/api/budgets'),

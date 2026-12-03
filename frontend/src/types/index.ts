@@ -70,6 +70,8 @@ export interface BankMatchSuggestion {
   match_type: string
   allocated_amount: number
   reasons: string[]
+  matched_rule?: string | null
+  auto_submit_eligible?: boolean
 }
 
 export interface BankTransaction {

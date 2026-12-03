@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Building2,
+  Download,
   FolderKanban,
   Landmark,
   RefreshCw,
@@ -85,13 +86,33 @@ export default function DashboardPage({ onNavigate }: { onNavigate: (tab: string
             Dữ liệu kế toán thời gian thực từ Frappe/ERPNext (Single Source of Truth) kết hợp phân tích rủi ro AI
           </p>
         </div>
-        <button
-          onClick={load}
-          disabled={loading}
-          className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50"
-        >
-          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Làm mới từ ERPNext
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="/api/reports/ar-aging.csv"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+          >
+            <Download className="h-3.5 w-3.5" /> Xuất AR Aging (CSV)
+          </a>
+          <a
+            href="/api/reports/debt-collection.csv"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
+          >
+            <Download className="h-3.5 w-3.5" /> Xuất Công nợ AI (CSV)
+          </a>
+          <a
+            href="/api/reports/project-budgets.csv"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-100"
+          >
+            <Download className="h-3.5 w-3.5" /> Xuất Ngân sách (CSV)
+          </a>
+          <button
+            onClick={load}
+            disabled={loading}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50"
+          >
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Làm mới
+          </button>
+        </div>
       </div>
 
       {/* KPI Grid */}
