@@ -1,0 +1,73 @@
+from __future__ import annotations
+
+from typing import List, Optional
+from pydantic import BaseModel, Field
+
+
+class CreateSalesInvoiceRequest(BaseModel):
+    customer: str
+    item_code: str = "CLOUD-LIC"
+    rate: float = Field(gt=0)
+    due_days: int = Field(default=15, ge=-90, le=180)
+    project: Optional[str] = None
+    remarks: str = ""
+    installment_50_50: bool = False
+
+
+class CreatePaymentRequest(BaseModel):
+    invoice_doctype: str = "Sales Invoice"  # "Sales Invoice" or "Purchase Invoice"
+    invoice_name: str
+    amount: float = Field(gt=0)
+    reference_no: str = "MANUAL-CK"
+
+
+class ReconcileConfirmRequest(BaseModel):
+    bank_transaction_name: str
+    invoice_doctype: str  # "Sales Invoice" or "Purchase Invoice"
+    invoice_name: str
+    allocated_amount: float = Field(gt=0)
+
+
+class CreateProjectExpenseRequest(BaseModel):
+    project: str
+    supplier: str = "VietCloud Infrastructure JSC"
+    item_code: str = "INFRA-SRV"
+    amount: float = Field(gt=0)
+    remarks: str = ""
+
+
+class CreateProjectBudgetRequest(BaseModel):
+    project_name: str
+    cloud_budget: float = Field(gt=0)
+    consulting_budget: float = Field(gt=0)
+    action_if_exceeded: str = "Warn"
+
+
+class DraftReminderRequest(BaseModel):
+    invoice_name: str
+    tone_override: Optional[str] = None  # SOFT, FIRM, WARNING, ESCALATED
+    custom_note: str = ""
+
+
+class UpdateGuardrailRequest(BaseModel):
+    invoice_name: str
+    status: Optional[str] = None
+    promise_date: Optional[str] = None
+    dispute_reason: Optional[str] = None
+    assigned_to: Optional[str] = None
+
+
+class ApproveAndSendRequest(BaseModel):
+    follow_up_name: str
+    invoice_name: str
+    tone_level: str
+    subject: str
+    body: str
+    approved_by: str = "Administrator"
+    force_new_send_key: bool = False
+
+
+class RuntimeConfigUpdate(BaseModel):
+    gemini_api_key: Optional[str] = None
+    gemini_model: Optional[str] = None
+    auto_scan_interval_minutes: Optional[int] = None
