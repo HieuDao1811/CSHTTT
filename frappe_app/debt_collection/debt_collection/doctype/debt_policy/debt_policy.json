@@ -1,0 +1,99 @@
+{
+  "doctype": "DocType",
+  "name": "Debt Policy",
+  "module": "Accounts",
+  "custom": 1,
+  "issingle": 1,
+  "istable": 0,
+  "engine": "InnoDB",
+  "track_changes": 1,
+  "fields": [
+    {
+      "fieldname": "aging_buckets",
+      "fieldtype": "Data",
+      "label": "Aging Buckets (Days)",
+      "default": "1-15,16-30,31-60,60+",
+      "reqd": 1
+    },
+    {
+      "fieldname": "reminder_cooldown",
+      "fieldtype": "Int",
+      "label": "Reminder Cooldown (Days)",
+      "default": "3"
+    },
+    {
+      "fieldname": "enable_ai_draft",
+      "fieldtype": "Check",
+      "label": "Enable AI Reminder Drafting",
+      "default": "1"
+    },
+    {
+      "fieldname": "llm_model",
+      "fieldtype": "Data",
+      "label": "Preferred LLM Model",
+      "default": "gemini-4-hydrogen"
+    },
+    {
+      "fieldname": "col_break_thresholds",
+      "fieldtype": "Column Break"
+    },
+    {
+      "fieldname": "soft_max_overdue_days",
+      "fieldtype": "Int",
+      "label": "SOFT Tone Max Overdue Days",
+      "default": "14"
+    },
+    {
+      "fieldname": "firm_max_overdue_days",
+      "fieldtype": "Int",
+      "label": "FIRM Tone Max Overdue Days",
+      "default": "30"
+    },
+    {
+      "fieldname": "warning_max_overdue_days",
+      "fieldtype": "Int",
+      "label": "WARNING Tone Max Overdue Days",
+      "default": "60"
+    },
+    {
+      "fieldname": "sec_guardrails",
+      "fieldtype": "Section Break",
+      "label": "Guardrails & Auto-Pause Controls"
+    },
+    {
+      "fieldname": "auto_pause_on_dispute",
+      "fieldtype": "Check",
+      "label": "Auto-Pause on Disputed Invoice",
+      "default": "1"
+    },
+    {
+      "fieldname": "auto_pause_on_promise",
+      "fieldtype": "Check",
+      "label": "Auto-Pause on Active Promise-to-Pay",
+      "default": "1"
+    },
+    {
+      "fieldname": "auto_pause_on_payment_claim",
+      "fieldtype": "Check",
+      "label": "Auto-Pause when Customer Claims Payment",
+      "default": "1"
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "write": 1
+    },
+    {
+      "role": "Accounts Manager",
+      "read": 1,
+      "write": 1
+    },
+    {
+      "role": "Accounts User",
+      "read": 1,
+      "write": 0
+    }
+  ]
+}

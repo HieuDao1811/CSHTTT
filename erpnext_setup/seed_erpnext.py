@@ -195,10 +195,13 @@ class ERPSeeder:
             print(f"      API key generation skipped (will use session auth): {e}")
 
     def install_custom_doctypes(self) -> None:
-        print("[4/10] Installing Custom DocTypes (Reminder Event & Debt Follow Up) ...")
+        print("[4/10] Installing Custom DocTypes (Reminder Event, Debt Follow Up, Debt Policy, Reconciliation Rule) ...")
+        base_dt = ROOT_DIR / "frappe_app" / "debt_collection" / "debt_collection" / "doctype"
         doctype_files = [
-            ROOT_DIR / "frappe_app" / "debt_collection" / "debt_collection" / "doctype" / "reminder_event" / "reminder_event.json",
-            ROOT_DIR / "frappe_app" / "debt_collection" / "debt_collection" / "doctype" / "debt_follow_up" / "debt_follow_up.json",
+            base_dt / "reminder_event" / "reminder_event.json",
+            base_dt / "debt_follow_up" / "debt_follow_up.json",
+            base_dt / "debt_policy" / "debt_policy.json",
+            base_dt / "reconciliation_rule" / "reconciliation_rule.json",
         ]
         for path in doctype_files:
             schema = json.loads(path.read_text(encoding="utf-8"))
@@ -208,6 +211,69 @@ class ERPSeeder:
             else:
                 self.create_doc("DocType", schema)
                 print(f"      Created Custom DocType '{dt_name}' in ERPNext!")
+
+        # Configure Single DocType: Debt Policy
+        try:
+            self.req(
+                "PUT",
+                "/api/resource/Debt Policy/Debt Policy",
+                json={
+                    "aging_buckets": "1-15,16-30,31-60,60+",
+                    "reminder_cooldown": 3,
+                    "enable_ai_draft": 1,
+                    "llm_model": os.getenv("GEMINI_MODEL", "gemini-4-hydrogen"),
+                    "soft_max_overdue_days": 14,
+                    "firm_max_overdue_days": 30,
+                    "warning_max_overdue_days": 60,
+                    "auto_pause_on_dispute": 1,
+                    "auto_pause_on_promise": 1,
+                    "auto_pause_on_payment_claim": 1,
+                },
+            )
+            print("      Configured Single DocType 'Debt Policy'.")
+        except Exception as e:
+            print(f"      Debt Policy config note: {e}")
+
+        # Seed default Reconciliation Rules
+        default_rules = [
+            {
+                "rule_name": "VCB-Exact-AR-Invoice",
+                "enabled": 1,
+                "priority": 10,
+                "direction": "IN",
+                "regex_pattern": r"ACC-SINV-\d{4}-\d{5}",
+                "min_confidence": 85,
+                "tolerance_amount": 5000,
+                "auto_submit": 1,
+                "description": "Khớp tự động tiền vào có mã Sales Invoice ERPNext (VD: ACC-SINV-2026-00004) với sai số <= 5,000 VND.",
+            },
+            {
+                "rule_name": "VCB-Exact-AP-Supplier",
+                "enabled": 1,
+                "priority": 20,
+                "direction": "OUT",
+                "regex_pattern": r"ACC-PINV-\d{4}-\d{5}",
+                "min_confidence": 85,
+                "tolerance_amount": 5000,
+                "auto_submit": 1,
+                "description": "Khớp tự động tiền chi nhà cung cấp có mã Purchase Invoice ERPNext.",
+            },
+            {
+                "rule_name": "VCB-Customer-Name-Amount",
+                "enabled": 1,
+                "priority": 30,
+                "direction": "IN",
+                "regex_pattern": r"(?:CTY|CONG\s*TY|TNHH|CP)\s+[A-Z0-9\s]{4,35}",
+                "min_confidence": 60,
+                "tolerance_amount": 1000,
+                "auto_submit": 0,
+                "description": "Gợi ý khớp theo tên khách hàng + đúng số tiền khi sao kê không ghi mã hóa đơn (yêu cầu kế toán xác nhận tay).",
+            },
+        ]
+        for rule in default_rules:
+            if not self.exists("Reconciliation Rule", rule["rule_name"]):
+                self.create_doc("Reconciliation Rule", rule)
+                print(f"      Created Reconciliation Rule: {rule['rule_name']}")
 
     def setup_banking_and_items(self) -> Dict[str, str]:
         print("[5/10] Configuring Bank Account (Vietcombank VND), Payment Terms & Items ...")
