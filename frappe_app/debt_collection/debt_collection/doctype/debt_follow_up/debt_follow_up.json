@@ -1,0 +1,136 @@
+{
+  "doctype": "DocType",
+  "name": "Debt Follow Up",
+  "module": "Accounts",
+  "custom": 1,
+  "istable": 0,
+  "autoname": "format:DFU-{YYYY}-{####}",
+  "naming_rule": "Expression",
+  "engine": "InnoDB",
+  "track_changes": 1,
+  "title_field": "customer",
+  "search_fields": "customer,invoice,status,risk_tier",
+  "fields": [
+    {
+      "fieldname": "customer",
+      "fieldtype": "Link",
+      "label": "Customer",
+      "options": "Customer",
+      "reqd": 1,
+      "in_list_view": 1,
+      "in_standard_filter": 1
+    },
+    {
+      "fieldname": "invoice",
+      "fieldtype": "Link",
+      "label": "Sales Invoice",
+      "options": "Sales Invoice",
+      "reqd": 1,
+      "unique": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "status",
+      "fieldtype": "Select",
+      "label": "Status",
+      "options": "Open\nDraft Ready\nApproved\nPromised\nDisputed\nEscalated\nResolved\nPaused",
+      "default": "Open",
+      "in_list_view": 1,
+      "in_standard_filter": 1
+    },
+    {
+      "fieldname": "assigned_to",
+      "fieldtype": "Link",
+      "label": "Assigned To",
+      "options": "User"
+    },
+    {
+      "fieldname": "col_break_1",
+      "fieldtype": "Column Break"
+    },
+    {
+      "fieldname": "credit_score",
+      "fieldtype": "Float",
+      "label": "Credit Score (0-100)",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "risk_tier",
+      "fieldtype": "Select",
+      "label": "Risk Tier",
+      "options": "A - Uy tin cao\nB - On dinh\nC - Can theo doi\nD - Rui ro cao",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "recommended_tone",
+      "fieldtype": "Select",
+      "label": "Recommended Tone",
+      "options": "SOFT\nFIRM\nWARNING\nESCALATED"
+    },
+    {
+      "fieldname": "overdue_days",
+      "fieldtype": "Int",
+      "label": "Overdue Days"
+    },
+    {
+      "fieldname": "outstanding_amount",
+      "fieldtype": "Currency",
+      "label": "Outstanding Amount",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "sec_control",
+      "fieldtype": "Section Break",
+      "label": "Cam ket & Tranh chap (Guardrails)"
+    },
+    {
+      "fieldname": "promise_date",
+      "fieldtype": "Date",
+      "label": "Promise to Pay Date"
+    },
+    {
+      "fieldname": "dispute_reason",
+      "fieldtype": "Small Text",
+      "label": "Dispute Reason"
+    },
+    {
+      "fieldname": "last_ai_analysis",
+      "fieldtype": "Small Text",
+      "label": "Last AI Analysis"
+    },
+    {
+      "fieldname": "sec_events",
+      "fieldtype": "Section Break",
+      "label": "Reminder Events Audit Trail"
+    },
+    {
+      "fieldname": "reminder_events",
+      "fieldtype": "Table",
+      "label": "Reminder Events",
+      "options": "Reminder Event"
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "write": 1,
+      "create": 1,
+      "delete": 1
+    },
+    {
+      "role": "Accounts Manager",
+      "read": 1,
+      "write": 1,
+      "create": 1,
+      "delete": 1
+    },
+    {
+      "role": "Accounts User",
+      "read": 1,
+      "write": 1,
+      "create": 1,
+      "delete": 0
+    }
+  ]
+}

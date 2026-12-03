@@ -1,0 +1,81 @@
+{
+  "doctype": "DocType",
+  "name": "Reminder Event",
+  "module": "Accounts",
+  "custom": 1,
+  "istable": 1,
+  "editable_grid": 1,
+  "engine": "InnoDB",
+  "track_changes": 1,
+  "fields": [
+    {
+      "fieldname": "tone_level",
+      "fieldtype": "Select",
+      "label": "Tone Level",
+      "options": "SOFT\nFIRM\nWARNING\nESCALATED",
+      "in_list_view": 1,
+      "reqd": 1
+    },
+    {
+      "fieldname": "subject",
+      "fieldtype": "Data",
+      "label": "Email Subject",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "draft_body",
+      "fieldtype": "Long Text",
+      "label": "Draft Body"
+    },
+    {
+      "fieldname": "ai_rationale",
+      "fieldtype": "Small Text",
+      "label": "AI Rationale"
+    },
+    {
+      "fieldname": "ai_provider",
+      "fieldtype": "Data",
+      "label": "AI Provider"
+    },
+    {
+      "fieldname": "approved_by",
+      "fieldtype": "Link",
+      "label": "Approved By",
+      "options": "User"
+    },
+    {
+      "fieldname": "approved_at",
+      "fieldtype": "Datetime",
+      "label": "Approved At"
+    },
+    {
+      "fieldname": "checked_at",
+      "fieldtype": "Datetime",
+      "label": "Balance Checked At"
+    },
+    {
+      "fieldname": "balance_at_check",
+      "fieldtype": "Currency",
+      "label": "Balance At Check"
+    },
+    {
+      "fieldname": "send_key",
+      "fieldtype": "Data",
+      "label": "Idempotency Send Key"
+    },
+    {
+      "fieldname": "sent_at",
+      "fieldtype": "Datetime",
+      "label": "Sent At",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "outcome",
+      "fieldtype": "Select",
+      "label": "Outcome",
+      "options": "Drafted\nApproved\nSent\nSkipped - Paid\nSkipped - Disputed\nSkipped - Promised\nFailed\nReplied",
+      "default": "Drafted",
+      "in_list_view": 1
+    }
+  ]
+}
