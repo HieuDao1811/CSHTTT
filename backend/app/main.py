@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import settings
-from .routers import bank_recon, budgets, dashboard, debt_agent, invoices, system
+from .routers import bank_recon, budgets, dashboard, debt_agent, invoices, policy, portal, reports, system
 from .services.ai_agent import sync_overdue_follow_ups
 
 scheduler = BackgroundScheduler()
@@ -54,6 +54,9 @@ app.include_router(invoices.router)
 app.include_router(bank_recon.router)
 app.include_router(budgets.router)
 app.include_router(debt_agent.router)
+app.include_router(policy.router)
+app.include_router(portal.router)
+app.include_router(reports.router)
 app.include_router(system.router)
 
 

@@ -41,6 +41,7 @@ def _build_html_email(subject: str, body_text: str, invoice_name: str, tone_leve
         for line in body_text.splitlines()
     )
     balance_fmt = f"{balance_vnd:,.0f} VND".replace(",", ".")
+    portal_url = f"http://localhost:5173/?portal={invoice_name}"
     return f"""
     <!DOCTYPE html>
     <html>
@@ -55,6 +56,14 @@ def _build_html_email(subject: str, body_text: str, invoice_name: str, tone_leve
           </div>
           <div style="padding:26px 28px;font-size:14.5px;">
             {paragraphs}
+            <div style="margin-top:22px;padding:16px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;text-align:center;">
+              <div style="font-size:13px;color:#334155;margin-bottom:10px;">
+                Quý khách đã chuyển khoản, cần hẹn ngày thanh toán hoặc cần đối chiếu hóa đơn?
+              </div>
+              <a href="{portal_url}" style="display:inline-block;background:{accent};color:#ffffff;text-decoration:none;font-weight:700;font-size:13.5px;padding:10px 22px;border-radius:8px;">
+                Phản hồi / Xác nhận Thanh toán Online →
+              </a>
+            </div>
           </div>
           <div style="background:#f1f5f9;padding:14px 28px;font-size:12px;color:#64748b;border-top:1px solid #e2e8f0;">
             Email này được đối chiếu số dư trực tiếp từ ERPNext trước khi gửi và đã được phê duyệt bởi Phòng Kế toán.

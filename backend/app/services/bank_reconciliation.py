@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional
 from ..config import ROOT_DIR, settings
 from ..erp_client import erp
 from .financials import get_purchase_invoices, get_sales_invoices, record_payment_entry
+from .policy_config import get_reconciliation_rules
 
 
 def _normalize(text: str) -> str:
@@ -94,11 +95,16 @@ def load_sample_bank_statement() -> Dict[str, Any]:
 
 
 def _score_candidate(
+    tx_desc_raw: str,
     tx_desc_norm: str,
     tx_amount: float,
     inv_name: str,
     party_name: str,
     outstanding: float,
+    tolerance: float = 1000.0,
+    matched_rule_name: Optional[str] = None,
+    rule_min_conf: int = 80,
+    rule_auto_submit: bool = False,
 ) -> Optional[Dict[str, Any]]:
     score = 0
     reasons: List[str] = []
@@ -122,9 +128,13 @@ def _score_candidate(
 
     if outstanding > 0:
         diff = abs(tx_amount - outstanding)
-        if diff <= 1:
+        if diff <= max(1.0, tolerance):
             score += 35
-            reasons.append("Khớp chính xác 100% số dư công nợ còn lại")
+            reasons.append(
+                "Khớp chính xác 100% số dư công nợ còn lại"
+                if diff <= 1
+                else f"Khớp số dư trong ngưỡng sai số cho phép ({tolerance:,.0f} VND)"
+            )
             match_type = "EXACT"
         elif tx_amount < outstanding:
             score += 18
@@ -138,12 +148,31 @@ def _score_candidate(
     if score < 35:
         return None
 
+    confidence = min(score, 99)
     return {
-        "confidence": min(score, 99),
+        "confidence": confidence,
         "match_type": match_type,
         "allocated_amount": min(tx_amount, outstanding),
         "reasons": reasons,
+        "matched_rule": matched_rule_name,
+        "auto_submit_eligible": bool(rule_auto_submit and confidence >= rule_min_conf and match_type == "EXACT"),
     }
+
+
+def _find_matching_rule(rules: List[Dict[str, Any]], direction: str, desc_raw: str) -> Optional[Dict[str, Any]]:
+    for r in rules:
+        if not r.get("enabled"):
+            continue
+        r_dir = r.get("direction", "BOTH")
+        if r_dir != "BOTH" and r_dir != direction:
+            continue
+        pattern = r.get("regex_pattern") or ""
+        try:
+            if pattern and re.search(pattern, desc_raw or "", flags=re.IGNORECASE):
+                return r
+        except re.error:
+            continue
+    return None
 
 
 def list_bank_transactions_with_matches() -> List[Dict[str, Any]]:
@@ -168,6 +197,7 @@ def list_bank_transactions_with_matches() -> List[Dict[str, Any]]:
     )
     open_ar = [i for i in get_sales_invoices(False) if i["outstanding_amount"] > 0]
     open_ap = [i for i in get_purchase_invoices() if i["outstanding_amount"] > 0]
+    rules = get_reconciliation_rules()
 
     enriched: List[Dict[str, Any]] = []
     for tx in txs:
@@ -176,14 +206,21 @@ def list_bank_transactions_with_matches() -> List[Dict[str, Any]]:
         unalloc = float(tx.get("unallocated_amount") or 0)
         tx_amount = unalloc if unalloc > 0 else (deposit if deposit > 0 else withdrawal)
         direction = "IN" if deposit > 0 else "OUT"
-        desc_norm = _normalize(tx.get("description") or "")
+        desc_raw = tx.get("description") or ""
+        desc_norm = _normalize(desc_raw)
+        rule = _find_matching_rule(rules, direction, desc_raw)
+        tol = float(rule.get("tolerance_amount", 1000.0)) if rule else 1000.0
+        r_name = rule.get("rule_name") if rule else None
+        r_min_conf = int(rule.get("min_confidence", 80)) if rule else 80
+        r_auto = bool(rule.get("auto_submit")) if rule else False
 
         suggestions: List[Dict[str, Any]] = []
         if unalloc > 0:
             if direction == "IN":
                 for inv in open_ar:
                     scored = _score_candidate(
-                        desc_norm, tx_amount, inv["name"], inv["customer"], inv["outstanding_amount"]
+                        desc_raw, desc_norm, tx_amount, inv["name"], inv["customer"], inv["outstanding_amount"],
+                        tolerance=tol, matched_rule_name=r_name, rule_min_conf=r_min_conf, rule_auto_submit=r_auto,
                     )
                     if scored:
                         suggestions.append(
@@ -199,7 +236,8 @@ def list_bank_transactions_with_matches() -> List[Dict[str, Any]]:
             else:
                 for pinv in open_ap:
                     scored = _score_candidate(
-                        desc_norm, tx_amount, pinv["name"], pinv["supplier"], pinv["outstanding_amount"]
+                        desc_raw, desc_norm, tx_amount, pinv["name"], pinv["supplier"], pinv["outstanding_amount"],
+                        tolerance=tol, matched_rule_name=r_name, rule_min_conf=r_min_conf, rule_auto_submit=r_auto,
                     )
                     if scored:
                         suggestions.append(
@@ -315,4 +353,39 @@ def confirm_reconciliation(
         "remaining_invoice_outstanding": pe_info["remaining_outstanding"],
         "linked_via": linked_via,
         "payment_entry_url": pe_info["erpnext_url"],
+    }
+
+
+def auto_reconcile_by_rules() -> Dict[str, Any]:
+    """
+    Batch auto-reconcile ONLY transactions that pass an enabled ERPNext `Reconciliation Rule`
+    with `auto_submit = 1`, `confidence >= min_confidence`, and `EXACT` match.
+    Discrepancies and Missing Voucher exceptions are strictly held for human review!
+    """
+    txs = list_bank_transactions_with_matches()
+    reconciled = []
+    held_for_review = []
+    for tx in txs:
+        if tx["unallocated_amount"] <= 0:
+            continue
+        bm = tx.get("best_match")
+        if bm and bm.get("auto_submit_eligible"):
+            res = confirm_reconciliation(
+                bank_transaction_name=tx["name"],
+                invoice_doctype=bm["invoice_doctype"],
+                invoice_name=bm["invoice_name"],
+                allocated_amount=bm["allocated_amount"],
+            )
+            reconciled.append({**res, "rule": bm.get("matched_rule"), "confidence": bm.get("confidence")})
+        else:
+            held_for_review.append({
+                "bank_transaction": tx["name"],
+                "reference_number": tx["reference_number"],
+                "category": tx.get("recon_category_label"),
+            })
+    return {
+        "reconciled_count": len(reconciled),
+        "held_for_review_count": len(held_for_review),
+        "reconciled": reconciled,
+        "held_for_review": held_for_review,
     }

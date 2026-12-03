@@ -21,6 +21,7 @@ from ..config import settings
 from ..erp_client import erp
 from .credit_scoring import compute_all_customer_credit_profiles, recommended_tone_for_invoice
 from .financials import get_sales_invoices
+from .policy_config import get_debt_policy
 from .policy_rag import retrieve_policy_citations
 
 TONE_META = {
@@ -56,23 +57,24 @@ def _parse_date(val: Optional[str]) -> Optional[date]:
         return None
 
 
-def _check_guardrail(follow_up: Dict[str, Any]) -> Optional[Dict[str, str]]:
+def _check_guardrail(follow_up: Dict[str, Any], policy: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, str]]:
     today = date.today()
+    pol = policy or {}
     dispute = (follow_up.get("dispute_reason") or "").strip()
-    if follow_up.get("status") == "Paused" or dispute.startswith("[KH BÁO ĐÃ CK]"):
+    if pol.get("auto_pause_on_payment_claim", 1) and (follow_up.get("status") == "Paused" or dispute.startswith("[KH BÁO ĐÃ CK]")):
         return {
             "blocked": "true",
             "reason_code": "PAYMENT_CLAIMED",
             "message": f"Đang tạm dừng nhắc nợ vì khách hàng báo đã chuyển tiền — cần kế toán xác minh sao kê: {dispute or 'Chờ đối soát'}",
         }
-    if follow_up.get("status") == "Disputed" or dispute:
+    if pol.get("auto_pause_on_dispute", 1) and (follow_up.get("status") == "Disputed" or dispute):
         return {
             "blocked": "true",
             "reason_code": "DISPUTED",
             "message": f"Đang tạm dừng nhắc nợ do có tranh chấp: {dispute or 'Trạng thái Disputed'}",
         }
     pdate = _parse_date(follow_up.get("promise_date"))
-    if pdate and pdate >= today:
+    if pol.get("auto_pause_on_promise", 1) and pdate and pdate >= today:
         return {
             "blocked": "true",
             "reason_code": "PROMISED",
@@ -103,6 +105,7 @@ def sync_overdue_follow_ups() -> List[Dict[str, Any]]:
     """
     invoices = get_sales_invoices(include_schedule=True)
     profiles = compute_all_customer_credit_profiles(invoices)
+    policy = get_debt_policy()
 
     existing_list = erp.get_list(
         "Debt Follow Up",
@@ -176,7 +179,7 @@ def sync_overdue_follow_ups() -> List[Dict[str, Any]]:
                 },
             )
 
-        guardrail = _check_guardrail(full_doc)
+        guardrail = _check_guardrail(full_doc, policy)
         customer_email = prof.get("email", "")
         data_quality = _evaluate_data_quality(inv, customer_email)
         rag_citations = retrieve_policy_citations(
@@ -450,7 +453,10 @@ def draft_reminder_for_invoice(
     tone_override: Optional[str] = None,
     custom_note: str = "",
 ) -> Dict[str, Any]:
-    # 1. Always fetch LIVE invoice & credit profile from ERPNext
+    # 1. Always fetch LIVE invoice, credit profile & Debt Policy from ERPNext
+    policy = get_debt_policy()
+    if not policy.get("enable_ai_draft", 1):
+        raise ValueError("Tính năng AI Soạn thư đang bị TẮT trong ERPNext Single DocType 'Debt Policy'.")
     all_items = sync_overdue_follow_ups()
     target = next((i for i in all_items if i["invoice_name"] == invoice_name), None)
     if not target:

@@ -3,11 +3,13 @@ from fastapi import APIRouter, File, HTTPException, UploadFile
 from ..erp_client import ERPNextError
 from ..schemas import ReconcileConfirmRequest
 from ..services.bank_reconciliation import (
+    auto_reconcile_by_rules,
     confirm_reconciliation,
     import_bank_statement_csv,
     list_bank_transactions_with_matches,
     load_sample_bank_statement,
 )
+from ..services.financials import get_purchase_invoices, get_sales_invoices
 
 router = APIRouter(prefix="/api/bank-reconciliation", tags=["Bank Reconciliation"])
 
@@ -59,3 +61,41 @@ def api_confirm_reconciliation(req: ReconcileConfirmRequest):
         )
     except (ERPNextError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/auto-reconcile")
+def api_auto_reconcile_by_rules():
+    try:
+        return auto_reconcile_by_rules()
+    except (ERPNextError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/open-invoices")
+def api_open_invoices_for_manual_match():
+    try:
+        ar = [
+            {
+                "doctype": "Sales Invoice",
+                "name": i["name"],
+                "party": i["customer"],
+                "outstanding_amount": i["outstanding_amount"],
+                "due_date": i["due_date"],
+            }
+            for i in get_sales_invoices(False)
+            if i["outstanding_amount"] > 0
+        ]
+        ap = [
+            {
+                "doctype": "Purchase Invoice",
+                "name": i["name"],
+                "party": i["supplier"],
+                "outstanding_amount": i["outstanding_amount"],
+                "due_date": i["due_date"],
+            }
+            for i in get_purchase_invoices()
+            if i["outstanding_amount"] > 0
+        ]
+        return {"ar": ar, "ap": ap}
+    except ERPNextError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
