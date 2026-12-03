@@ -8,9 +8,14 @@ Dự án hoàn chỉnh cho **Giữa kỳ (Nghiên cứu & Mô phỏng ERPNext)**
 
 - **Frappe / ERPNext v15 (Docker Stack · `http://localhost:8080`)**:
   - Lưu trữ toàn bộ chứng từ kế toán chuẩn (`Company` VND, `Customer`, `Supplier`, `Sales Invoice` kèm `Payment Schedule`, `Purchase Invoice`, `Payment Entry`, `Bank Account`, `Bank Transaction`, `Project`, `Cost Center`, `Budget`).
-  - Cài đặt **2 Custom DocType mở rộng** ngay trong ERPNext (`frappe_app/debt_collection/`):
+  - Cài đặt **4 Custom DocTypes mở rộng** ngay trong ERPNext (`frappe_app/debt_collection/` — khớp 100% sơ đồ DocType 4 tầng):
     - `Debt Follow Up`: `customer`, `invoice`, `status`, `assigned_to`, `promise_date`, `dispute_reason`, `credit_score`, `risk_tier`, `recommended_tone`, `overdue_days`, `outstanding_amount`, `reminder_events`.
     - `Reminder Event` (Child Table): `tone_level`, `subject`, `draft_body`, `ai_rationale`, `ai_provider`, `approved_by`, `approved_at`, `checked_at`, `balance_at_check`, `send_key`, `sent_at`, `outcome`.
+    - `Debt Policy` (**Single DocType**): Cấu hình chung toàn công ty (`aging_buckets`, `reminder_cooldown`, `enable_ai_draft`, `llm_model`, ngưỡng quá hạn SOFT/FIRM/WARNING và công tắc Guardrails tự tạm dừng).
+    - `Reconciliation Rule`: Quy tắc đối soát ngân hàng (`regex_pattern`, `min_confidence`, `tolerance_amount`, `auto_submit`) điều khiển tự động đối soát hàng loạt theo chính sách.
+  - **Cổng Khách hàng 2 chiều (Customer Self-Service Portal)**: Mỗi email nhắc nợ gửi tới Mailpit chứa nút bấm trực tiếp (`http://localhost:5173/?portal=<invoice>`) giúp khách hàng tra cứu hóa đơn, sao chép cú pháp chuyển khoản Vietcombank và gửi phản hồi (*Báo đã chuyển khoản / Hẹn ngày trả / Khiếu nại tranh chấp*) đồng bộ ngược về ERPNext `Debt Follow Up` và tự kích hoạt Guardrail AI!
+  - **Xuất Báo cáo Quản lý (CSV chuẩn Excel UTF-8 BOM)**: Xuất trực tiếp Báo cáo Tuổi nợ AR Aging, Nhật ký Thu hồi Công nợ AI và Báo cáo Ngân sách Dự án.
+  - **Kiểm thử tự động (`pytest` + `verify_e2e.py`)**: Chạy `backend\.venv\Scripts\pytest.exe -v backend\tests\test_core_logic.py`.
   - **Nguyên tắc kiểm soát kế toán**: Không bao giờ dùng phản hồi AI làm số dư kế toán. Mọi số dư phải thu/phải trả, phân bổ thanh toán và đối soát đều được hạch toán trực tiếp trên ERPNext.
 - **External AI Agent & Financial Automation Backend (FastAPI · `http://localhost:8000`)**:
   - Kết nối ERPNext qua Frappe REST API (Token/Session Auth).
