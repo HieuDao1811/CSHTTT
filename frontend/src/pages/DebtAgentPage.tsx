@@ -1,22 +1,63 @@
 import { useEffect, useState } from 'react'
 import {
   AlertOctagon,
+  BookOpen,
   Bot,
   CalendarClock,
   CheckCircle2,
   ExternalLink,
+  History,
   Mail,
   PauseCircle,
   RefreshCw,
   Send,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Star,
+  XCircle,
 } from 'lucide-react'
 import { api } from '../api/client'
+import { NoticeBanner, PageHeader } from '../components/UiPrimitives'
 import type { DebtFollowUpItem } from '../types'
 import { formatVND, tierBadge, toneStyle } from '../utils/format'
 
 const TONES = ['SOFT', 'FIRM', 'WARNING', 'ESCALATED'] as const
+
+function CreditScoreRing({ score }: { score: number }) {
+  const clamped = Math.max(0, Math.min(100, score || 0))
+  const radius = 28
+  const circumference = 2 * Math.PI * radius
+  const dashOffset = circumference - (clamped / 100) * circumference
+  const strokeColor =
+    clamped >= 80 ? '#059669' : clamped >= 62 ? '#0284c7' : clamped >= 42 ? '#d97706' : '#dc2626'
+
+  return (
+    <div className="relative flex h-20 w-20 shrink-0 items-center justify-center">
+      <svg className="h-20 w-20 -rotate-90" viewBox="0 0 72 72" aria-hidden="true">
+        <circle cx="36" cy="36" r={radius} fill="none" stroke="#E2E8F0" strokeWidth="6" />
+        <circle
+          cx="36"
+          cy="36"
+          r={radius}
+          fill="none"
+          stroke={strokeColor}
+          strokeWidth="6"
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={dashOffset}
+          className="transition-all duration-300"
+        />
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center">
+        <span className="tabular-nums-strict font-mono text-xl font-extrabold leading-none text-slate-900">
+          {clamped}
+        </span>
+        <span className="mt-0.5 text-[10px] font-semibold text-slate-400">/100</span>
+      </div>
+    </div>
+  )
+}
 
 export default function DebtAgentPage() {
   const [items, setItems] = useState<DebtFollowUpItem[]>([])
@@ -135,20 +176,41 @@ export default function DebtAgentPage() {
     try {
       if (mode === 'promise') {
         await api.updateGuardrail({ invoice_name: selected.invoice_name, promise_date: promiseDate, status: 'Promised' })
-        setNotice({ type: 'ok', text: `Đã lưu cam kết thanh toán (${promiseDate}) lên ERPNext ${selected.follow_up_name}. AI sẽ tạm dừng nhắc nợ.` })
+        setNotice({
+          type: 'ok',
+          text: `Đã lưu cam kết thanh toán (${promiseDate}) lên ERPNext ${selected.follow_up_name}. AI sẽ tạm dừng nhắc nợ.`,
+        })
       } else if (mode === 'claimed') {
         await api.updateGuardrail({
           invoice_name: selected.invoice_name,
           dispute_reason: '[KH BÁO ĐÃ CK] Khách hàng báo đã chuyển khoản — chờ kế toán kiểm tra sao kê ngân hàng.',
           status: 'Paused',
         })
-        setNotice({ type: 'warn', text: `Đã tạm dừng nhắc nợ ${selected.invoice_name} (Khách báo chuyển tiền — chờ xác minh sao kê theo Slide 15).` })
+        setNotice({
+          type: 'warn',
+          text: `Đã tạm dừng nhắc nợ ${selected.invoice_name} (Khách báo chuyển tiền — chờ xác minh sao kê theo Slide 15).`,
+        })
       } else if (mode === 'dispute') {
-        await api.updateGuardrail({ invoice_name: selected.invoice_name, dispute_reason: disputeReason, status: 'Disputed' })
-        setNotice({ type: 'warn', text: `Đã đánh dấu Tranh chấp lên ERPNext ${selected.follow_up_name}. AI tự động chặn gửi thư nhắc nợ.` })
+        await api.updateGuardrail({
+          invoice_name: selected.invoice_name,
+          dispute_reason: disputeReason,
+          status: 'Disputed',
+        })
+        setNotice({
+          type: 'warn',
+          text: `Đã đánh dấu Tranh chấp lên ERPNext ${selected.follow_up_name}. AI tự động chặn gửi thư nhắc nợ.`,
+        })
       } else {
-        await api.updateGuardrail({ invoice_name: selected.invoice_name, promise_date: '', dispute_reason: '', status: 'Open' })
-        setNotice({ type: 'ok', text: `Đã gỡ tạm dừng (Tranh chấp/Cam kết/Chờ xác minh) trên ERPNext ${selected.follow_up_name}.` })
+        await api.updateGuardrail({
+          invoice_name: selected.invoice_name,
+          promise_date: '',
+          dispute_reason: '',
+          status: 'Open',
+        })
+        setNotice({
+          type: 'ok',
+          text: `Đã gỡ tạm dừng (Tranh chấp/Cam kết/Chờ xác minh) trên ERPNext ${selected.follow_up_name}.`,
+        })
       }
       await load(true)
     } catch (e: any) {
@@ -158,7 +220,7 @@ export default function DebtAgentPage() {
 
   const handleApproveAndSend = async () => {
     if (!selected || !subject || !body) {
-      setNotice({ type: 'warn', text: 'Vui lòng bấm "AI Soạn Thư Nhắc Nợ" trước khi phê duyệt gửi.' })
+      setNotice({ type: 'warn', text: 'Vui lòng bấm "AI Tự chọn Giọng & Soạn thư" trước khi phê duyệt gửi.' })
       return
     }
     setSending(true)
@@ -187,282 +249,345 @@ export default function DebtAgentPage() {
 
   return (
     <div className="space-y-5">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold text-slate-900">AI Agent Thu hồi Công nợ Thông minh</h1>
-            <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-xs font-bold text-indigo-700">ERPNext + AI</span>
-          </div>
-          <p className="text-sm text-slate-500">
-            Kiểm tra kỳ hạn từ ERPNext → Chấm điểm uy tín khách nợ → Chọn cấp độ ngôn ngữ tối ưu → Phê duyệt & Kiểm tra số dư trực tiếp trước khi gửi
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={handleScanAll}
-            disabled={scanning}
-            className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50"
-          >
-            <Bot className={`h-4 w-4 ${scanning ? 'animate-bounce' : ''}`} />
-            {scanning ? 'AI đang quét ERPNext...' : 'Quét Quá hạn & AI Soạn hàng loạt'}
-          </button>
-          <a
-            href="http://localhost:8025"
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-          >
-            <Mail className="h-4 w-4 text-sky-600" /> Hộp thư Mailpit <ExternalLink className="h-3.5 w-3.5" />
-          </a>
-          <button
-            onClick={() => load(true)}
-            className="rounded-lg border border-slate-200 bg-white p-2 text-slate-700 hover:bg-slate-50"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        title="AI Agent Thu hồi Công nợ Thông minh"
+        subtitle="Kiểm tra kỳ hạn từ ERPNext → Chấm điểm uy tín khách nợ → Chọn cấp độ ngôn ngữ tối ưu → Phê duyệt & Kiểm tra số dư trực tiếp trước khi gửi"
+        badge="ERPNext + AI"
+        actions={
+          <>
+            <button type="button" onClick={handleScanAll} disabled={scanning} className="btn-primary text-xs">
+              <Bot className={`h-4 w-4 ${scanning ? 'animate-bounce' : ''}`} aria-hidden="true" />
+              {scanning ? 'AI đang quét ERPNext...' : 'Quét Quá hạn & AI Soạn hàng loạt'}
+            </button>
+            <a
+              href="http://localhost:8025"
+              target="_blank"
+              rel="noreferrer"
+              className="btn-secondary text-xs"
+            >
+              <Mail className="h-4 w-4 text-sky-600" aria-hidden="true" /> Hộp thư Mailpit
+              <ExternalLink className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+            </a>
+            <button type="button" onClick={() => load(true)} className="btn-secondary" aria-label="Làm mới hồ sơ công nợ">
+              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+            </button>
+          </>
+        }
+      />
 
-      {notice && (
-        <div
-          className={`flex items-center justify-between rounded-xl border px-4 py-3 text-sm ${
-            notice.type === 'ok'
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-              : notice.type === 'warn'
-                ? 'border-amber-200 bg-amber-50 text-amber-900'
-                : 'border-rose-200 bg-rose-50 text-rose-900'
-          }`}
-        >
-          <span>{notice.text}</span>
-          <button onClick={() => setNotice(null)} className="text-xs font-semibold underline">
-            Đóng
-          </button>
-        </div>
-      )}
+      {notice && <NoticeBanner type={notice.type} text={notice.text} onClose={() => setNotice(null)} />}
 
-      {/* Slide 13: 6-Step Controlled Reminder Pipeline */}
-      <div className="grid grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-sm md:grid-cols-6">
-        {[
-          ['1', 'Xác minh công nợ', 'Số dư & hạn ERPNext'],
-          ['2', 'Điều kiện & Dữ liệu', 'Loại trừ tranh chấp / thiếu email'],
-          ['3', 'AI Soạn thảo + RAG', '4 cấp độ & căn cứ chính sách'],
-          ['4', 'Con người duyệt', 'Chỉnh sửa / Phê duyệt'],
-          ['5', 'Kiểm tra trước gửi', 'Live balance & send_key'],
-          ['6', 'Gửi & Lưu vết', 'Mailpit + Reminder Event'],
-        ].map(([num, title, sub]) => (
-          <div key={num} className="rounded-lg bg-slate-50 px-2.5 py-2">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-700">
-              <span className="flex h-4 w-4 items-center justify-center rounded-full bg-indigo-600 text-[10px] text-white">{num}</span>
-              {title}
+      {/* 6-Step Controlled Reminder Pipeline */}
+      <div className="surface-card p-3.5">
+        <div className="grid grid-cols-2 gap-2.5 md:grid-cols-6">
+          {[
+            ['01', 'Xác minh công nợ', 'Số dư & hạn ERPNext'],
+            ['02', 'Điều kiện & Dữ liệu', 'Loại trừ tranh chấp / thiếu email'],
+            ['03', 'AI Soạn thảo + RAG', '4 cấp độ & căn cứ chính sách'],
+            ['04', 'Con người duyệt', 'Chỉnh sửa & Phê duyệt'],
+            ['05', 'Kiểm tra trước gửi', 'Live balance & send_key'],
+            ['06', 'Gửi & Lưu vết', 'Mailpit + Reminder Event'],
+          ].map(([num, title, sub]) => (
+            <div
+              key={num}
+              className="rounded-xl border border-slate-100 bg-slate-50/80 px-3 py-2.5 transition hover:border-blue-200/80 hover:bg-blue-50/30"
+            >
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-blue-600 font-mono text-[10px] font-bold text-white">
+                  {num}
+                </span>
+                <span className="truncate">{title}</span>
+              </div>
+              <div className="mt-1 text-[11px] leading-snug text-slate-500">{sub}</div>
             </div>
-            <div className="mt-0.5 text-[11px] text-slate-500">{sub}</div>
-          </div>
-        ))}
+          ))}
+        </div>
       </div>
 
       {/* Split Workspace */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Left: Debt Follow Up Queue */}
-        <div className="space-y-2.5 lg:col-span-4">
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            Hồ sơ Debt Follow Up trên ERPNext ({items.length})
+        <div className="space-y-3 lg:col-span-4">
+          <div className="flex items-center justify-between px-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              Hồ sơ Debt Follow Up ({items.length})
+            </span>
+            <span className="font-mono text-[11px] text-slate-400">ERPNext Live</span>
           </div>
-          {items.map((item) => {
-            const isSelected = selected?.invoice_name === item.invoice_name
-            const t = toneStyle(item.recommended_tone)
-            const sentCount = item.reminder_events?.filter((e) => e.outcome === 'Sent').length || 0
-            return (
-              <div
-                key={item.follow_up_name}
-                onClick={() => selectItem(item)}
-                className={`cursor-pointer rounded-xl border p-3.5 transition ${
-                  isSelected
-                    ? 'border-indigo-500 bg-indigo-50/40 ring-2 ring-indigo-200'
-                    : 'border-slate-200 bg-white hover:border-slate-300'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="font-semibold text-slate-900">{item.customer}</div>
-                    <div className="font-mono text-xs text-slate-500">
-                      {item.invoice_name} · {item.follow_up_name}
+          <div className="thin-scrollbar space-y-2.5 lg:max-h-[calc(100vh-220px)] lg:overflow-y-auto lg:pr-1">
+            {items.map((item) => {
+              const isSelected = selected?.invoice_name === item.invoice_name
+              const t = toneStyle(item.recommended_tone)
+              const sentCount = item.reminder_events?.filter((e) => e.outcome === 'Sent').length || 0
+              return (
+                <button
+                  type="button"
+                  key={item.follow_up_name}
+                  onClick={() => selectItem(item)}
+                  className={`relative w-full cursor-pointer rounded-2xl border p-4 text-left transition-all duration-150 ${
+                    isSelected
+                      ? 'border-blue-500 bg-blue-50/50 shadow-glow'
+                      : 'border-slate-200/90 bg-white shadow-card hover:border-blue-300/70 hover:shadow-card-hover'
+                  }`}
+                >
+                  {isSelected && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-y-3 left-0 w-1 rounded-r-full bg-blue-600"
+                    />
+                  )}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="truncate font-bold text-slate-900">{item.customer}</div>
+                      <div className="mt-0.5 truncate font-mono text-[11px] text-slate-500">
+                        {item.invoice_name} · {item.follow_up_name}
+                      </div>
                     </div>
+                    <span
+                      className={`tabular-nums-strict shrink-0 rounded-full border px-2 py-0.5 font-mono text-xs font-bold ${tierBadge(item.risk_tier)}`}
+                    >
+                      {item.credit_score}đ
+                    </span>
                   </div>
-                  <span className={`rounded-full border px-2 py-0.5 text-xs font-bold ${tierBadge(item.risk_tier)}`}>
-                    {item.credit_score} đ
-                  </span>
-                </div>
 
-                <div className="mt-2.5 flex items-center justify-between text-xs">
-                  <span className="font-bold text-slate-900">{formatVND(item.outstanding_amount)}</span>
-                  {item.status === 'Resolved' ? (
-                    <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
-                      <CheckCircle2 className="h-3.5 w-3.5" /> Đã tất toán
+                  <div className="tabular-nums-strict mt-3 flex items-center justify-between text-xs">
+                    <span className="font-mono text-sm font-extrabold text-slate-900">
+                      {formatVND(item.outstanding_amount)}
                     </span>
-                  ) : (
-                    <span className="font-semibold text-rose-600">Quá hạn {item.overdue_days} ngày</span>
-                  )}
-                </div>
+                    {item.status === 'Resolved' ? (
+                      <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" /> Đã tất toán
+                      </span>
+                    ) : (
+                      <span className="font-semibold text-rose-600">Quá hạn {item.overdue_days} ngày</span>
+                    )}
+                  </div>
 
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${t.badge}`}>{t.label}</span>
-                  {item.guardrail && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
-                      <PauseCircle className="h-3 w-3" /> {item.guardrail.reason_code === 'DISPUTED' ? 'Tranh chấp' : 'Đã cam kết'}
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                    <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${t.badge}`}>
+                      <span className={`h-1.5 w-1.5 rounded-full ${t.dot}`} aria-hidden="true" />
+                      {t.shortLabel}
                     </span>
-                  )}
-                  {item.is_partial && (
-                    <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-medium text-sky-800">Đã thu 1 phần</span>
-                  )}
-                  {sentCount > 0 && (
-                    <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
-                      Đã gửi ({sentCount})
-                    </span>
-                  )}
-                </div>
-              </div>
-            )
-          })}
+                    {item.guardrail && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-100/80 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                        <PauseCircle className="h-3 w-3" aria-hidden="true" />
+                        {item.guardrail.reason_code === 'DISPUTED' ? 'Tranh chấp' : 'Đã cam kết'}
+                      </span>
+                    )}
+                    {item.is_partial && (
+                      <span className="rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-800">
+                        Thu 1 phần
+                      </span>
+                    )}
+                    {sentCount > 0 && (
+                      <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                        Đã gửi ({sentCount})
+                      </span>
+                    )}
+                  </div>
+                </button>
+              )
+            })}
+          </div>
         </div>
 
         {/* Right: Credit Analysis + Guardrails + AI Composer + Audit Trail */}
         <div className="space-y-5 lg:col-span-8">
           {!selected ? (
-            <div className="rounded-xl border border-dashed border-slate-300 bg-white p-12 text-center text-slate-500">
+            <div className="surface-card border-dashed p-12 text-center text-sm text-slate-500">
               Chọn một hồ sơ công nợ bên trái để phân tích uy tín và soạn thảo thư nhắc nợ AI.
             </div>
           ) : (
             <>
               {/* Creditworthiness Card */}
-              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-lg font-bold text-slate-900">{selected.customer}</h2>
-                      <span className={`rounded-full border px-2.5 py-0.5 text-xs font-bold ${tierBadge(selected.risk_tier)}`}>
+              <section className="surface-card p-6">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <h2 className="text-xl font-extrabold tracking-tight text-slate-900">{selected.customer}</h2>
+                      <span
+                        className={`rounded-full border px-2.5 py-0.5 text-xs font-bold ${tierBadge(selected.risk_tier)}`}
+                      >
                         {selected.credit_profile?.tier_label || selected.risk_tier}
                       </span>
                     </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-slate-500">
-                      <span>Email: {selected.customer_email}</span>
-                      <a href={selected.erpnext_follow_up_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-indigo-600 hover:underline">
-                        Mở {selected.follow_up_name} trên ERPNext <ExternalLink className="h-3 w-3" />
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
+                      <span>{selected.customer_email}</span>
+                      <a
+                        href={selected.erpnext_follow_up_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 font-medium text-blue-700 hover:underline"
+                      >
+                        {selected.follow_up_name} <ExternalLink className="h-3 w-3" aria-hidden="true" />
                       </a>
-                      <a href={selected.erpnext_invoice_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-indigo-600 hover:underline">
-                        Mở {selected.invoice_name} <ExternalLink className="h-3 w-3" />
+                      <a
+                        href={selected.erpnext_invoice_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 font-medium text-blue-700 hover:underline"
+                      >
+                        {selected.invoice_name} <ExternalLink className="h-3 w-3" aria-hidden="true" />
                       </a>
                     </div>
                   </div>
-                  <div className="text-right">
-                    <div className="text-xs text-slate-500">Điểm Tín nhiệm Khách nợ</div>
-                    <div className="text-3xl font-extrabold text-indigo-700">{selected.credit_score}<span className="text-sm font-normal text-slate-400">/100</span></div>
+                  <div className="flex items-center gap-3 rounded-2xl border border-slate-100 bg-slate-50/70 px-3.5 py-2">
+                    <div className="text-right">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Điểm Tín nhiệm</div>
+                      <div className="text-xs font-semibold text-slate-700">Credit Scoring</div>
+                    </div>
+                    <CreditScoreRing score={selected.credit_score} />
                   </div>
                 </div>
 
                 {/* Financial Snapshot */}
-                <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  <div className="rounded-lg bg-slate-50 p-3">
-                    <div className="text-[11px] text-slate-500">Số dư ERPNext</div>
-                    <div className="mt-0.5 font-bold text-rose-600">{formatVND(selected.outstanding_amount)}</div>
+                <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div className="rounded-xl border border-slate-100 bg-slate-50/80 p-3.5">
+                    <div className="text-[11px] font-semibold text-slate-500">Số dư ERPNext</div>
+                    <div className="tabular-nums-strict mt-1 font-mono text-sm font-extrabold text-rose-700">
+                      {formatVND(selected.outstanding_amount)}
+                    </div>
                     {selected.paid_amount > 0 && (
-                      <div className="text-[11px] text-emerald-700">Đã trả: {formatVND(selected.paid_amount)}</div>
+                      <div className="tabular-nums-strict mt-0.5 text-[11px] font-medium text-emerald-700">
+                        Đã trả: {formatVND(selected.paid_amount)}
+                      </div>
                     )}
                   </div>
-                  <div className="rounded-lg bg-slate-50 p-3">
-                    <div className="text-[11px] text-slate-500">Đúng hạn lịch sử</div>
-                    <div className="mt-0.5 font-bold text-slate-900">{selected.credit_profile?.on_time_rate ?? 0}%</div>
-                    <div className="text-[11px] text-slate-500">Trễ TB: {selected.credit_profile?.avg_delay_days ?? 0} ngày</div>
+                  <div className="rounded-xl border border-slate-100 bg-slate-50/80 p-3.5">
+                    <div className="text-[11px] font-semibold text-slate-500">Đúng hạn lịch sử</div>
+                    <div className="tabular-nums-strict mt-1 font-mono text-sm font-extrabold text-slate-900">
+                      {selected.credit_profile?.on_time_rate ?? 0}%
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-slate-500">
+                      Trễ TB: {selected.credit_profile?.avg_delay_days ?? 0} ngày
+                    </div>
                   </div>
-                  <div className="rounded-lg bg-slate-50 p-3">
-                    <div className="text-[11px] text-slate-500">Hạn mức tín dụng</div>
-                    <div className="mt-0.5 font-bold text-slate-900">{selected.credit_profile?.credit_utilization_pct ?? 0}%</div>
-                    <div className="text-[11px] text-slate-500">/{formatVND(selected.credit_profile?.credit_limit)}</div>
+                  <div className="rounded-xl border border-slate-100 bg-slate-50/80 p-3.5">
+                    <div className="text-[11px] font-semibold text-slate-500">Hạn mức tín dụng</div>
+                    <div className="tabular-nums-strict mt-1 font-mono text-sm font-extrabold text-slate-900">
+                      {selected.credit_profile?.credit_utilization_pct ?? 0}%
+                    </div>
+                    <div className="tabular-nums-strict mt-0.5 truncate text-[11px] text-slate-500">
+                      /{formatVND(selected.credit_profile?.credit_limit)}
+                    </div>
                   </div>
-                  <div className="rounded-lg bg-slate-50 p-3">
-                    <div className="text-[11px] text-slate-500">Thất hứa / Tranh chấp</div>
-                    <div className="mt-0.5 font-bold text-slate-900">
+                  <div className="rounded-xl border border-slate-100 bg-slate-50/80 p-3.5">
+                    <div className="text-[11px] font-semibold text-slate-500">Thất hứa / Tranh chấp</div>
+                    <div className="tabular-nums-strict mt-1 font-mono text-sm font-extrabold text-slate-900">
                       {selected.credit_profile?.broken_promises ?? 0} / {selected.credit_profile?.active_disputes ?? 0}
                     </div>
-                    <div className="text-[11px] text-slate-500">Quá hạn: {selected.overdue_days} ngày</div>
+                    <div className="mt-0.5 text-[11px] font-semibold text-rose-600">
+                      Quá hạn: {selected.overdue_days} ngày
+                    </div>
                   </div>
                 </div>
 
                 {/* Explainable Factors */}
                 {selected.credit_profile?.factors && (
-                  <div className="mt-3 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                  <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
                     {selected.credit_profile.factors.map((f, idx) => (
-                      <div key={idx} className="flex items-center justify-between rounded-md border border-slate-100 px-2.5 py-1.5 text-xs">
-                        <span className="text-slate-600">{f.factor}: <strong className="text-slate-800">{f.value}</strong></span>
-                        <span className={`font-mono font-bold ${f.impact > 0 ? 'text-emerald-600' : f.impact < 0 ? 'text-rose-600' : 'text-slate-400'}`}>
+                      <div
+                        key={idx}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-100 bg-white px-3 py-2 text-xs"
+                      >
+                        <span className="text-slate-600">
+                          {f.factor}: <strong className="text-slate-900">{f.value}</strong>
+                        </span>
+                        <span
+                          className={`tabular-nums-strict rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold ${
+                            f.impact > 0
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : f.impact < 0
+                                ? 'bg-rose-50 text-rose-700'
+                                : 'bg-slate-100 text-slate-500'
+                          }`}
+                        >
                           {f.impact > 0 ? `+${f.impact}` : f.impact}
                         </span>
                       </div>
                     ))}
                   </div>
                 )}
-              </div>
+              </section>
 
-              {/* Guardrails Bar (Dispute, Promise-to-Pay, Customer Claimed Paid & Data Quality Gate - Slides 15-16) */}
-              <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-700">
-                    <CalendarClock className="h-4 w-4 text-amber-600" /> Kiểm soát Ngoại lệ & Cổng Chất lượng Dữ liệu
+              {/* Guardrails & Data Quality Gate */}
+              <section className="surface-card p-5">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-700">
+                    <CalendarClock className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                    Kiểm soát Ngoại lệ (Guardrails) & Data Quality Gate
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {selected.data_quality && (
                       <span
-                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                          selected.data_quality.passed ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
+                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                          selected.data_quality.passed
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                            : 'border-rose-200 bg-rose-50 text-rose-800'
                         }`}
                       >
-                        {selected.data_quality.passed ? '✓ Data Quality Gate: Đạt' : '✕ Thiếu dữ liệu đầu vào'}
+                        {selected.data_quality.passed ? (
+                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        ) : (
+                          <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                        {selected.data_quality.passed ? 'Data Quality Gate: Đạt' : 'Thiếu dữ liệu đầu vào'}
                       </span>
                     )}
                     <button
+                      type="button"
                       onClick={() => handleSaveGuardrail('claimed')}
-                      className="rounded-lg border border-purple-200 bg-purple-50 px-2.5 py-1 text-[11px] font-semibold text-purple-800 hover:bg-purple-100"
+                      className="cursor-pointer rounded-xl border border-violet-200 bg-violet-50 px-2.5 py-1 text-[11px] font-semibold text-violet-800 transition hover:bg-violet-100"
                     >
                       Khách báo đã CK (Chờ xác minh)
                     </button>
                     {selected.guardrail && (
                       <button
+                        type="button"
                         onClick={() => handleSaveGuardrail('clear')}
-                        className="text-xs font-semibold text-indigo-600 hover:underline"
+                        className="cursor-pointer text-xs font-semibold text-blue-700 hover:underline"
                       >
                         Gỡ tạm dừng
                       </button>
                     )}
                   </div>
                 </div>
+
                 {selected.payment_schedule && selected.payment_schedule.length > 0 && (
-                  <div className="mb-3 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs">
-                    <span className="font-semibold text-slate-700">Xét hạn theo từng kỳ (Payment Schedule): </span>
+                  <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-100 bg-slate-50/90 px-3.5 py-2.5 text-xs">
+                    <span className="font-semibold text-slate-700">Kỳ thanh toán (Payment Schedule):</span>
                     {selected.payment_schedule.map((ps, i) => (
-                      <span key={i} className="mr-3 inline-block text-slate-600">
-                        • {ps.description || `Kỳ ${i + 1}`}: <strong>{formatVND(ps.payment_amount)}</strong> (hạn {ps.due_date})
+                      <span
+                        key={i}
+                        className="tabular-nums-strict rounded-lg border border-slate-200/80 bg-white px-2.5 py-0.5 text-slate-700"
+                      >
+                        {ps.description || `Kỳ ${i + 1}`}: <strong>{formatVND(ps.payment_amount)}</strong> ({ps.due_date})
                       </span>
                     ))}
                   </div>
                 )}
+
                 {selected.guardrail && (
-                  <div className="mb-3 flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
-                    <AlertOctagon className="h-4 w-4 shrink-0 text-amber-600" />
-                    {selected.guardrail.message}
+                  <div className="mb-3.5 flex items-center gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-950">
+                    <AlertOctagon className="h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
+                    <span>{selected.guardrail.message}</span>
                   </div>
                 )}
+
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                   <div className="flex items-center gap-2">
                     <input
                       type="date"
+                      aria-label="Ngày cam kết thanh toán"
                       value={promiseDate}
                       onChange={(e) => setPromiseDate(e.target.value)}
-                      className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                      className="input-base flex-1 py-1.5 text-xs"
                     />
                     <button
+                      type="button"
                       onClick={() => handleSaveGuardrail('promise')}
                       disabled={!promiseDate}
-                      className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-700 hover:bg-sky-100 disabled:opacity-50"
+                      className="cursor-pointer whitespace-nowrap rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-800 transition hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       Lưu Cam kết
                     </button>
@@ -470,161 +595,211 @@ export default function DebtAgentPage() {
                   <div className="flex items-center gap-2">
                     <input
                       type="text"
+                      aria-label="Lý do tranh chấp"
                       value={disputeReason}
                       onChange={(e) => setDisputeReason(e.target.value)}
                       placeholder="Nhập lý do tranh chấp..."
-                      className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                      className="input-base flex-1 py-1.5 text-xs"
                     />
                     <button
+                      type="button"
                       onClick={() => handleSaveGuardrail('dispute')}
                       disabled={!disputeReason.trim()}
-                      className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                      className="cursor-pointer whitespace-nowrap rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       Báo Tranh chấp
                     </button>
                   </div>
                 </div>
-              </div>
+              </section>
 
-              {/* AI Draft Composer & Human-in-the-loop Approval */}
-              <div className="rounded-xl border border-indigo-200 bg-white p-5 shadow-sm">
+              {/* AI Draft Composer & Human-in-the-Loop Approval */}
+              <section className="surface-card border-blue-200/80 p-6">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
-                    <Sparkles className="h-5 w-5 text-indigo-600" />
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm">
+                      <Sparkles className="h-5 w-5" aria-hidden="true" />
+                    </span>
                     <div>
-                      <h3 className="font-bold text-slate-900">Soạn thảo Thư Nhắc nợ AI & Phê duyệt Gửi</h3>
+                      <h3 className="text-base font-bold text-slate-900">Soạn thảo Thư Nhắc nợ AI & Phê duyệt Gửi</h3>
                       <p className="text-xs text-slate-500">
-                        AI chỉ đề xuất bản nháp — Kế toán rà soát, chọn cấp độ ngôn ngữ và bấm Phê duyệt để kiểm tra số dư trực tiếp trước khi gửi
+                        AI đề xuất bản nháp — Kế toán rà soát, chọn cấp độ và bấm Phê duyệt để kiểm tra số dư trực tiếp
                       </p>
                     </div>
                   </div>
                   <button
+                    type="button"
                     onClick={() => handleDraft(undefined)}
                     disabled={drafting || selected.status === 'Resolved'}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                    className="btn-primary text-xs"
                   >
-                    <Bot className="h-4 w-4" />
+                    <Bot className="h-4 w-4" aria-hidden="true" />
                     {drafting ? 'AI đang phân tích...' : 'AI Tự chọn Giọng & Soạn thư'}
                   </button>
                 </div>
 
-                {/* 4 Tone Selector Buttons */}
-                <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {/* 4 Tone Selector Cards */}
+                <div className="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                   {TONES.map((tKey) => {
                     const st = toneStyle(tKey)
                     const active = tone === tKey
                     const isRecommended = selected.recommended_tone === tKey
                     return (
                       <button
+                        type="button"
                         key={tKey}
                         onClick={() => handleDraft(tKey)}
                         disabled={drafting || selected.status === 'Resolved'}
-                        className={`rounded-lg border px-2.5 py-2 text-left text-xs transition ${
-                          active ? `${st.badge} ring-2 ring-indigo-300` : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                        className={`cursor-pointer rounded-xl border px-3 py-2.5 text-left text-xs transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-50 ${
+                          active
+                            ? `${st.badge} shadow-sm ring-2 ring-blue-500/30`
+                            : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:border-slate-300 hover:bg-white'
                         }`}
                       >
-                        <div className="font-bold">{st.label}</div>
-                        {isRecommended && <div className="mt-0.5 text-[10px] font-semibold text-indigo-700">★ AI khuyến nghị</div>}
+                        <div className="flex items-center gap-1.5 font-bold">
+                          <span className={`h-2 w-2 rounded-full ${st.dot}`} aria-hidden="true" />
+                          <span>{st.label}</span>
+                        </div>
+                        {isRecommended && (
+                          <div className="mt-1 inline-flex items-center gap-1 text-[10px] font-bold text-blue-700">
+                            <Star className="h-3 w-3 fill-blue-600 text-blue-600" aria-hidden="true" />
+                            AI khuyến nghị
+                          </div>
+                        )}
                       </button>
                     )
                   })}
                 </div>
 
                 {rationale && (
-                  <div className="mt-3 rounded-lg border border-indigo-100 bg-indigo-50/50 px-3.5 py-2.5 text-xs text-indigo-950">
-                    <div className="font-semibold text-indigo-800">
+                  <div className="mt-4 rounded-xl border border-blue-200/80 bg-blue-50/50 px-4 py-3 text-xs text-blue-950">
+                    <div className="flex items-center gap-1.5 font-bold text-blue-800">
+                      <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
                       Lập luận AI {provider ? `(${provider})` : ''}:
                     </div>
-                    <p className="mt-0.5">{rationale}</p>
+                    <p className="mt-1 leading-relaxed text-slate-700">{rationale}</p>
                   </div>
                 )}
 
                 {selected.rag_citations && selected.rag_citations.length > 0 && (
-                  <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50/80 p-3">
-                    <div className="text-[11px] font-bold uppercase tracking-wide text-slate-600">
-                      Căn cứ Chính sách & Hợp đồng (RAG Evidence · Slide 7)
+                  <div className="mt-3.5 rounded-xl border border-slate-200/90 bg-slate-50/70 p-3.5">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                      <BookOpen className="h-3.5 w-3.5 text-blue-600" aria-hidden="true" />
+                      Căn cứ Chính sách & Hợp đồng (RAG Evidence)
                     </div>
-                    <div className="mt-1.5 space-y-1.5">
+                    <div className="mt-2 space-y-2">
                       {selected.rag_citations.map((c) => (
-                        <div key={c.doc_id} className="rounded border border-slate-200 bg-white px-2.5 py-1.5 text-xs">
+                        <div key={c.doc_id} className="rounded-lg border border-slate-200/80 bg-white px-3 py-2 text-xs">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-semibold text-indigo-800">
-                              [{c.doc_id}] {c.title}
+                            <span className="font-semibold text-blue-800">
+                              <span className="font-mono">[{c.doc_id}]</span> {c.title}
                             </span>
-                            <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">
+                            <span className="tabular-nums-strict rounded-full bg-blue-50 px-2 py-0.5 font-mono text-[10px] font-bold text-blue-700">
                               Khớp {c.relevance_score}%
                             </span>
                           </div>
-                          <p className="mt-0.5 text-slate-600">{c.excerpt}</p>
+                          <p className="mt-1 leading-relaxed text-slate-600">{c.excerpt}</p>
                         </div>
                       ))}
                     </div>
                   </div>
                 )}
 
-                <div className="mt-4 space-y-3">
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-600">Tiêu đề Email (có thể chỉnh sửa)</label>
-                    <input
-                      type="text"
-                      value={subject}
-                      onChange={(e) => setSubject(e.target.value)}
-                      placeholder="Bấm 'AI Tự chọn Giọng & Soạn thư' hoặc chọn 1 trong 4 cấp độ ở trên..."
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium"
-                    />
+                {/* Email Composer Frame */}
+                <div className="mt-4 overflow-hidden rounded-xl border border-slate-200/90 bg-slate-50/40">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-100/70 px-4 py-2 text-xs text-slate-600">
+                    <span>
+                      Người nhận: <strong className="font-mono text-slate-800">{selected.customer_email}</strong>
+                    </span>
+                    <span className="font-mono text-[11px] text-slate-500">SMTP → Mailpit (:8025)</span>
                   </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-600">Nội dung Email</label>
-                    <textarea
-                      rows={11}
-                      value={body}
-                      onChange={(e) => setBody(e.target.value)}
-                      placeholder="Bản nháp email nhắc nợ sẽ hiển thị tại đây..."
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 font-sans text-sm leading-relaxed"
-                    />
+                  <div className="space-y-3 p-4">
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                        Tiêu đề Email (có thể chỉnh sửa)
+                      </label>
+                      <input
+                        type="text"
+                        value={subject}
+                        onChange={(e) => setSubject(e.target.value)}
+                        placeholder="Bấm 'AI Tự chọn Giọng & Soạn thư' hoặc chọn 1 trong 4 cấp độ ở trên..."
+                        className="input-base font-medium"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-slate-700">Nội dung Email</label>
+                      <textarea
+                        rows={10}
+                        value={body}
+                        onChange={(e) => setBody(e.target.value)}
+                        placeholder="Bản nháp email nhắc nợ sẽ hiển thị tại đây..."
+                        className="input-base leading-relaxed"
+                      />
+                    </div>
                   </div>
                 </div>
 
+                {/* Human-in-the-Loop Action Footer */}
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
-                  <label className="flex items-center gap-2 text-xs text-slate-600">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-600">
                     <input
                       type="checkbox"
                       checked={forceResend}
                       onChange={(e) => setForceResend(e.target.checked)}
-                      className="rounded border-slate-300"
+                      className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
                     />
-                    Tạo <code className="rounded bg-slate-100 px-1">send_key</code> mới (bỏ qua chặn gửi trùng trong ngày)
+                    <span>
+                      Tạo <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px]">send_key</code> mới (bỏ qua chặn gửi trùng trong ngày)
+                    </span>
                   </label>
                   <button
+                    type="button"
                     onClick={handleApproveAndSend}
                     disabled={sending || !subject || !body}
-                    className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
+                    className="btn-emerald py-2.5"
                   >
-                    <ShieldCheck className="h-4 w-4" />
-                    <Send className="h-4 w-4" />
+                    <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                    <Send className="h-3.5 w-3.5" aria-hidden="true" />
                     {sending ? 'Đang kiểm tra số dư ERPNext & Gửi...' : 'Phê duyệt, Xác minh Số dư & Gửi Email'}
                   </button>
                 </div>
-              </div>
+              </section>
 
               {/* Reminder Events Audit Trail */}
-              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-                <h3 className="mb-3 text-sm font-bold text-slate-900">
-                  Nhật ký Reminder Event (lưu trong ERPNext Child DocType · {selected.reminder_events?.length || 0})
-                </h3>
+              <section className="surface-card p-6">
+                <div className="mb-4 flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <History className="h-4 w-4 text-slate-600" aria-hidden="true" />
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Nhật ký Reminder Event (ERPNext Child DocType · {selected.reminder_events?.length || 0})
+                    </h3>
+                  </div>
+                </div>
                 {!selected.reminder_events?.length ? (
-                  <p className="text-xs text-slate-500">Chưa có sự kiện nhắc nợ nào cho hóa đơn này.</p>
+                  <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50/50 p-4 text-center text-xs text-slate-500">
+                    Chưa có sự kiện nhắc nợ nào cho hóa đơn này.
+                  </p>
                 ) : (
-                  <div className="space-y-2">
+                  <div className="relative space-y-3 pl-4 before:absolute before:inset-y-2 before:left-1.5 before:w-0.5 before:bg-slate-200">
                     {[...selected.reminder_events].reverse().map((ev, idx) => (
-                      <div key={idx} className="rounded-lg border border-slate-100 bg-slate-50 p-3 text-xs">
+                      <div key={idx} className="relative rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 text-xs">
+                        <span
+                          aria-hidden="true"
+                          className={`absolute -left-[14px] top-4 h-2.5 w-2.5 rounded-full ring-2 ring-white ${
+                            ev.outcome === 'Sent'
+                              ? 'bg-emerald-500'
+                              : ev.outcome?.startsWith('Skipped')
+                                ? 'bg-amber-500'
+                                : 'bg-slate-400'
+                          }`}
+                        />
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className={`rounded-full border px-2 py-0.5 font-semibold ${toneStyle(ev.tone_level).badge}`}>
                               {ev.tone_level}
                             </span>
                             <span
-                              className={`rounded-full px-2 py-0.5 font-bold ${
+                              className={`rounded-full px-2.5 py-0.5 font-bold ${
                                 ev.outcome === 'Sent'
                                   ? 'bg-emerald-100 text-emerald-800'
                                   : ev.outcome?.startsWith('Skipped')
@@ -634,24 +809,35 @@ export default function DebtAgentPage() {
                             >
                               {ev.outcome}
                             </span>
-                            {ev.send_key && <span className="font-mono text-[11px] text-slate-500">key: {ev.send_key}</span>}
+                            {ev.send_key && (
+                              <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-500 ring-1 ring-slate-200">
+                                {ev.send_key}
+                              </span>
+                            )}
                           </div>
-                          <span className="text-slate-500">
-                            {ev.sent_at ? `Gửi lúc: ${ev.sent_at}` : ev.checked_at ? `Kiểm tra: ${ev.checked_at}` : ''}
+                          <span className="font-mono text-[11px] text-slate-500">
+                            {ev.sent_at ? `Gửi: ${ev.sent_at}` : ev.checked_at ? `Kiểm tra: ${ev.checked_at}` : ''}
                           </span>
                         </div>
-                        <div className="mt-1.5 font-medium text-slate-800">{ev.subject}</div>
-                        <div className="mt-1 flex flex-wrap gap-3 text-[11px] text-slate-500">
-                          {ev.approved_by && <span>Người duyệt: <strong>{ev.approved_by}</strong></span>}
+                        <div className="mt-2 font-semibold text-slate-900">{ev.subject}</div>
+                        <div className="tabular-nums-strict mt-1.5 flex flex-wrap gap-4 text-[11px] text-slate-500">
+                          {ev.approved_by && (
+                            <span>
+                              Người duyệt: <strong className="text-slate-700">{ev.approved_by}</strong>
+                            </span>
+                          )}
                           {ev.balance_at_check !== undefined && (
-                            <span>Số dư tại thời điểm kiểm tra: <strong>{formatVND(ev.balance_at_check)}</strong></span>
+                            <span>
+                              Số dư tại thời điểm kiểm tra:{' '}
+                              <strong className="font-mono text-slate-800">{formatVND(ev.balance_at_check)}</strong>
+                            </span>
                           )}
                         </div>
                       </div>
                     ))}
                   </div>
                 )}
-              </div>
+              </section>
             </>
           )}
         </div>

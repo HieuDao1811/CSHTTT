@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'react'
 import { ExternalLink, Plus, RefreshCw, Save, ShieldCheck, Sliders } from 'lucide-react'
 import { api } from '../api/client'
+import { NoticeBanner, PageHeader, ToggleSwitch } from '../components/UiPrimitives'
 import { formatVND } from '../utils/format'
+
+type NoticeState = { type: 'ok' | 'err'; text: string } | null
 
 export default function PolicyConfigPage() {
   const [policy, setPolicy] = useState<any>(null)
   const [rules, setRules] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [notice, setNotice] = useState<NoticeState>(null)
 
   // New rule form
   const [showNewRule, setShowNewRule] = useState(false)
@@ -27,7 +30,7 @@ export default function PolicyConfigPage() {
       setPolicy(p)
       setRules(r.rules || [])
     } catch (e: any) {
-      setNotice(`Lỗi tải cấu hình từ ERPNext: ${e.message}`)
+      setNotice({ type: 'err', text: `Lỗi tải cấu hình từ ERPNext: ${e.message}` })
     } finally {
       setLoading(false)
     }
@@ -56,9 +59,9 @@ export default function PolicyConfigPage() {
         auto_pause_on_payment_claim: policy.auto_pause_on_payment_claim ? 1 : 0,
       })
       setPolicy(updated)
-      setNotice('Đã lưu Single DocType "Debt Policy" trực tiếp lên ERPNext!')
+      setNotice({ type: 'ok', text: 'Đã lưu Single DocType "Debt Policy" trực tiếp lên ERPNext!' })
     } catch (err: any) {
-      setNotice(`Lỗi lưu Debt Policy: ${err.message}`)
+      setNotice({ type: 'err', text: `Lỗi lưu Debt Policy: ${err.message}` })
     } finally {
       setSaving(false)
     }
@@ -82,9 +85,9 @@ export default function PolicyConfigPage() {
       setShowNewRule(false)
       setRuleName('')
       setRuleDesc('')
-      setNotice(`Đã lưu Custom DocType "Reconciliation Rule" (${ruleName}) lên ERPNext!`)
+      setNotice({ type: 'ok', text: `Đã lưu Custom DocType "Reconciliation Rule" (${ruleName}) lên ERPNext!` })
     } catch (err: any) {
-      setNotice(`Lỗi tạo Rule: ${err.message}`)
+      setNotice({ type: 'err', text: `Lỗi tạo Rule: ${err.message}` })
     }
   }
 
@@ -102,182 +105,206 @@ export default function PolicyConfigPage() {
         description: rule.description || '',
       })
       setRules(res.rules || [])
-      setNotice(`Đã cập nhật ${rule.rule_name} trên ERPNext!`)
+      setNotice({ type: 'ok', text: `Đã cập nhật ${rule.rule_name} trên ERPNext!` })
     } catch (err: any) {
-      setNotice(`Lỗi cập nhật Rule: ${err.message}`)
+      setNotice({ type: 'err', text: `Lỗi cập nhật Rule: ${err.message}` })
     }
   }
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Chính sách Công nợ & Quy tắc Đối soát (ERPNext Custom DocTypes)</h1>
-          <p className="text-sm text-slate-500">
-            Cấu hình trực tiếp 2 Custom DocTypes: <strong>Debt Policy (Single DocType)</strong> và <strong>Reconciliation Rule</strong> đồng bộ hai chiều với ERPNext
-          </p>
-        </div>
-        <button
-          onClick={load}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-700 hover:bg-slate-50"
-        >
-          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Tải lại từ ERPNext
-        </button>
-      </div>
-
-      {notice && (
-        <div className="flex items-center justify-between rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-900">
-          <span>{notice}</span>
-          <button onClick={() => setNotice(null)} className="text-xs font-semibold underline">
-            Đóng
+      <PageHeader
+        title="Chính sách Công nợ & Quy tắc Đối soát"
+        subtitle="Cấu hình trực tiếp 2 Custom DocTypes: Debt Policy (Single DocType) và Reconciliation Rule đồng bộ hai chiều với ERPNext"
+        badge="Custom DocTypes"
+        actions={
+          <button type="button" onClick={load} className="btn-secondary text-xs">
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" /> Tải lại từ ERPNext
           </button>
-        </div>
-      )}
+        }
+      />
+
+      {notice && <NoticeBanner type={notice.type} text={notice.text} onClose={() => setNotice(null)} />}
 
       {/* Single DocType: Debt Policy */}
       {policy && (
-        <form onSubmit={handleSavePolicy} className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="h-5 w-5 text-indigo-600" />
+        <form onSubmit={handleSavePolicy} className="surface-card p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+            <div className="flex items-center gap-3">
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
+                <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+              </span>
               <div>
                 <h2 className="text-base font-bold text-slate-900">Debt Policy (Single DocType · Thiết lập chung)</h2>
-                <p className="text-xs text-slate-500">Nguồn: {policy.source}</p>
+                <p className="text-xs text-slate-500">Nguồn đồng bộ: {policy.source}</p>
               </div>
             </div>
             <a
               href={policy.erpnext_url}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:underline"
+              className="inline-flex items-center gap-1 rounded-xl border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-100"
             >
-              Mở Debt Policy trên ERPNext <ExternalLink className="h-3.5 w-3.5" />
+              Mở Debt Policy trên ERPNext <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
             </a>
           </div>
 
-          <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
+          {/* Escalation Ladder Visual Preview */}
+          <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            <div className="rounded-xl border border-sky-200/90 bg-sky-50/60 px-3.5 py-2.5">
+              <div className="text-[11px] font-bold uppercase text-sky-800">Cấp 1 · SOFT</div>
+              <div className="tabular-nums-strict mt-0.5 font-mono text-sm font-extrabold text-sky-950">
+                1 – {policy.soft_max_overdue_days} ngày
+              </div>
+            </div>
+            <div className="rounded-xl border border-blue-200/90 bg-blue-50/60 px-3.5 py-2.5">
+              <div className="text-[11px] font-bold uppercase text-blue-800">Cấp 2 · FIRM</div>
+              <div className="tabular-nums-strict mt-0.5 font-mono text-sm font-extrabold text-blue-950">
+                {Number(policy.soft_max_overdue_days) + 1} – {policy.firm_max_overdue_days} ngày
+              </div>
+            </div>
+            <div className="rounded-xl border border-amber-200/90 bg-amber-50/60 px-3.5 py-2.5">
+              <div className="text-[11px] font-bold uppercase text-amber-900">Cấp 3 · WARNING</div>
+              <div className="tabular-nums-strict mt-0.5 font-mono text-sm font-extrabold text-amber-950">
+                {Number(policy.firm_max_overdue_days) + 1} – {policy.warning_max_overdue_days} ngày
+              </div>
+            </div>
+            <div className="rounded-xl border border-rose-200/90 bg-rose-50/60 px-3.5 py-2.5">
+              <div className="text-[11px] font-bold uppercase text-rose-800">Cấp 4 · ESCALATED</div>
+              <div className="tabular-nums-strict mt-0.5 font-mono text-sm font-extrabold text-rose-950">
+                &gt; {policy.warning_max_overdue_days} ngày
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-3">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">Nhóm tuổi nợ (aging_buckets)</label>
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700">Nhóm tuổi nợ (aging_buckets)</label>
               <input
                 type="text"
                 value={policy.aging_buckets}
                 onChange={(e) => setPolicy({ ...policy, aging_buckets: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="input-base font-mono"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">Khoảng nghỉ giữa 2 lần nhắc (ngày)</label>
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                Khoảng nghỉ giữa 2 lần nhắc (ngày)
+              </label>
               <input
                 type="number"
                 value={policy.reminder_cooldown}
                 onChange={(e) => setPolicy({ ...policy, reminder_cooldown: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="input-base font-mono"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">LLM Model ưu tiên</label>
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700">LLM Model ưu tiên</label>
               <input
                 type="text"
                 value={policy.llm_model}
                 onChange={(e) => setPolicy({ ...policy, llm_model: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="input-base font-mono"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">Ngưỡng SOFT tối đa (ngày quá hạn)</label>
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                Ngưỡng SOFT tối đa (ngày quá hạn)
+              </label>
               <input
                 type="number"
                 value={policy.soft_max_overdue_days}
                 onChange={(e) => setPolicy({ ...policy, soft_max_overdue_days: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="input-base font-mono"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">Ngưỡng FIRM tối đa (ngày quá hạn)</label>
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                Ngưỡng FIRM tối đa (ngày quá hạn)
+              </label>
               <input
                 type="number"
                 value={policy.firm_max_overdue_days}
                 onChange={(e) => setPolicy({ ...policy, firm_max_overdue_days: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="input-base font-mono"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">Ngưỡng WARNING tối đa (ngày quá hạn)</label>
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                Ngưỡng WARNING tối đa (ngày quá hạn)
+              </label>
               <input
                 type="number"
                 value={policy.warning_max_overdue_days}
                 onChange={(e) => setPolicy({ ...policy, warning_max_overdue_days: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="input-base font-mono"
               />
             </div>
           </div>
 
-          <div className="mt-4 grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="mt-5 grid grid-cols-1 gap-3 border-t border-slate-100 pt-5 sm:grid-cols-2 lg:grid-cols-4">
             {[
               ['enable_ai_draft', 'Bật AI Agent soạn thảo thư'],
               ['auto_pause_on_dispute', 'Tự dừng khi có Tranh chấp'],
               ['auto_pause_on_promise', 'Tự dừng khi còn Cam kết trả'],
               ['auto_pause_on_payment_claim', 'Tự dừng khi Khách báo đã CK'],
             ].map(([field, label]) => (
-              <label key={field} className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={Boolean(policy[field])}
-                  onChange={(e) => setPolicy({ ...policy, [field]: e.target.checked ? 1 : 0 })}
-                  className="h-4 w-4 rounded border-slate-300"
-                />
-                {label}
-              </label>
+              <ToggleSwitch
+                key={field}
+                checked={Boolean(policy[field])}
+                onChange={(next) => setPolicy({ ...policy, [field]: next ? 1 : 0 })}
+                label={label}
+              />
             ))}
           </div>
 
-          <div className="mt-4 flex justify-end">
-            <button
-              type="submit"
-              disabled={saving}
-              className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
-            >
-              <Save className="h-4 w-4" /> {saving ? 'Đang lưu...' : 'Lưu Debt Policy lên ERPNext'}
+          <div className="mt-5 flex justify-end">
+            <button type="submit" disabled={saving} className="btn-primary">
+              <Save className="h-4 w-4" aria-hidden="true" />
+              {saving ? 'Đang lưu...' : 'Lưu Debt Policy lên ERPNext'}
             </button>
           </div>
         </form>
       )}
 
       {/* Custom DocType: Reconciliation Rule */}
-      <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4">
-          <div className="flex items-center gap-2">
-            <Sliders className="h-5 w-5 text-sky-600" />
+      <section className="surface-card overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-6 py-4">
+          <div className="flex items-center gap-3">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-50 text-sky-600">
+              <Sliders className="h-5 w-5" aria-hidden="true" />
+            </span>
             <div>
               <h2 className="text-base font-bold text-slate-900">Reconciliation Rule (Quy tắc Đối soát Ngân hàng)</h2>
               <p className="text-xs text-slate-500">
-                Điều khiển regex trích xuất mã hóa đơn, độ tin cậy tối thiểu, sai số làm tròn và cho phép tự động hạch toán hàng loạt
+                Điều khiển regex trích xuất mã hóa đơn, độ tin cậy tối thiểu, sai số làm tròn và cho phép tự động hạch toán
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={() => setShowNewRule(!showNewRule)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-700"
+            className="btn-primary text-xs"
           >
-            <Plus className="h-4 w-4" /> Thêm Quy tắc Đối soát
+            <Plus className="h-4 w-4" aria-hidden="true" /> Thêm Quy tắc Đối soát
           </button>
         </div>
 
         {showNewRule && (
-          <form onSubmit={handleSaveRule} className="mt-4 rounded-xl border border-sky-200 bg-sky-50/50 p-4">
+          <form onSubmit={handleSaveRule} className="border-b border-slate-100 bg-sky-50/40 p-5">
             <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
               <input
                 type="text"
                 value={ruleName}
                 onChange={(e) => setRuleName(e.target.value)}
                 placeholder="Tên Rule (VD: TCB-Fast-Match)"
-                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                className="input-base"
                 required
               />
               <select
                 value={direction}
                 onChange={(e) => setDirection(e.target.value)}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                className="input-base"
               >
                 <option value="IN">IN (Tiền vào - AR)</option>
                 <option value="OUT">OUT (Tiền ra - AP)</option>
@@ -288,7 +315,7 @@ export default function PolicyConfigPage() {
                 value={regexPattern}
                 onChange={(e) => setRegexPattern(e.target.value)}
                 placeholder="Regex pattern"
-                className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs"
+                className="input-base font-mono text-xs"
                 required
               />
               <input
@@ -296,74 +323,98 @@ export default function PolicyConfigPage() {
                 value={minConf}
                 onChange={(e) => setMinConf(e.target.value)}
                 placeholder="Min confidence (%)"
-                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                className="input-base font-mono"
               />
               <input
                 type="number"
                 value={tolerance}
                 onChange={(e) => setTolerance(e.target.value)}
                 placeholder="Sai số cho phép (VND)"
-                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                className="input-base font-mono"
               />
-              <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-                <input type="checkbox" checked={autoSubmit} onChange={(e) => setAutoSubmit(e.target.checked)} />
-                Cho phép Auto-Reconcile hàng loạt
-              </label>
+              <ToggleSwitch
+                checked={autoSubmit}
+                onChange={setAutoSubmit}
+                label="Cho phép Auto-Reconcile hàng loạt"
+              />
             </div>
-            <div className="mt-3 flex items-center justify-between gap-2">
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
               <input
                 type="text"
                 value={ruleDesc}
                 onChange={(e) => setRuleDesc(e.target.value)}
                 placeholder="Mô tả quy tắc..."
-                className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                className="input-base flex-1 py-1.5 text-xs"
               />
-              <button type="submit" className="rounded-lg bg-sky-600 px-4 py-1.5 text-xs font-semibold text-white">
-                Lưu lên ERPNext
-              </button>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => setShowNewRule(false)} className="btn-secondary text-xs">
+                  Hủy
+                </button>
+                <button type="submit" className="btn-primary text-xs">
+                  Lưu lên ERPNext
+                </button>
+              </div>
             </div>
           </form>
         )}
 
-        <div className="mt-4 overflow-x-auto">
+        <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+            <thead className="border-b border-slate-100 bg-slate-50/80">
               <tr>
-                <th className="px-4 py-2.5">Rule Name</th>
-                <th className="px-3 py-2.5">Chiều</th>
-                <th className="px-3 py-2.5">Regex Pattern</th>
-                <th className="px-3 py-2.5">Min Conf</th>
-                <th className="px-3 py-2.5">Sai số</th>
-                <th className="px-3 py-2.5">Auto-Submit</th>
-                <th className="px-3 py-2.5">Trạng thái</th>
+                <th className="table-header-cell pl-6">Rule Name</th>
+                <th className="table-header-cell">Chiều</th>
+                <th className="table-header-cell">Regex Pattern</th>
+                <th className="table-header-cell text-right">Min Conf</th>
+                <th className="table-header-cell text-right">Sai số</th>
+                <th className="table-header-cell">Auto-Submit</th>
+                <th className="table-header-cell pr-6">Trạng thái</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {rules.map((r) => (
-                <tr key={r.rule_name} className="hover:bg-slate-50">
-                  <td className="px-4 py-3">
+                <tr key={r.rule_name} className="transition-colors hover:bg-blue-50/30">
+                  <td className="py-3.5 pl-6 pr-4">
                     <div className="font-semibold text-slate-900">{r.rule_name}</div>
                     <div className="text-xs text-slate-500">{r.description}</div>
                   </td>
-                  <td className="px-3 py-3 font-mono text-xs">{r.direction}</td>
-                  <td className="px-3 py-3 font-mono text-xs text-indigo-700">{r.regex_pattern}</td>
-                  <td className="px-3 py-3 font-semibold">{r.min_confidence}%</td>
-                  <td className="px-3 py-3 text-xs">{formatVND(r.tolerance_amount)}</td>
-                  <td className="px-3 py-3">
+                  <td className="px-4 py-3.5">
+                    <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs font-bold text-slate-700">
+                      {r.direction}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3.5">
+                    <code className="rounded-md bg-blue-50 px-2 py-1 font-mono text-xs font-medium text-blue-800">
+                      {r.regex_pattern}
+                    </code>
+                  </td>
+                  <td className="tabular-nums-strict px-4 py-3.5 text-right font-mono font-bold text-slate-900">
+                    {r.min_confidence}%
+                  </td>
+                  <td className="tabular-nums-strict px-4 py-3.5 text-right font-mono text-xs text-slate-600">
+                    {formatVND(r.tolerance_amount)}
+                  </td>
+                  <td className="px-4 py-3.5">
                     <button
+                      type="button"
                       onClick={() => toggleRuleField(r, 'auto_submit')}
-                      className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                        r.auto_submit ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'
+                      className={`cursor-pointer whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-semibold transition ${
+                        r.auto_submit
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                          : 'border-slate-200 bg-slate-100 text-slate-600 hover:bg-slate-200'
                       }`}
                     >
                       {r.auto_submit ? 'Auto-Batch: BẬT' : 'Duyệt tay'}
                     </button>
                   </td>
-                  <td className="px-3 py-3">
+                  <td className="py-3.5 pl-4 pr-6">
                     <button
+                      type="button"
                       onClick={() => toggleRuleField(r, 'enabled')}
-                      className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                        r.enabled ? 'bg-indigo-100 text-indigo-800' : 'bg-rose-100 text-rose-700'
+                      className={`cursor-pointer whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-semibold transition ${
+                        r.enabled
+                          ? 'border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100'
+                          : 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
                       }`}
                     >
                       {r.enabled ? 'Đang bật' : 'Đã tắt'}
@@ -374,7 +425,7 @@ export default function PolicyConfigPage() {
             </tbody>
           </table>
         </div>
-      </div>
+      </section>
     </div>
   )
 }

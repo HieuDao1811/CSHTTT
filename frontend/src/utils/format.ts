@@ -9,44 +9,60 @@ export function formatShortVND(value: number): string {
   return formatVND(value)
 }
 
-export function toneStyle(tone: string): { label: string; badge: string; border: string } {
+export function toneStyle(tone: string): {
+  label: string
+  shortLabel: string
+  badge: string
+  border: string
+  dot: string
+} {
   switch (tone) {
     case 'SOFT':
       return {
         label: 'Cấp 1 · Mềm dẻo',
-        badge: 'bg-sky-50 text-sky-700 border-sky-200',
+        shortLabel: 'Mềm dẻo',
+        badge: 'bg-sky-50 text-sky-800 border-sky-200/90',
         border: 'border-sky-300',
+        dot: 'bg-sky-500',
       }
     case 'FIRM':
       return {
         label: 'Cấp 2 · Chuyên nghiệp',
-        badge: 'bg-indigo-50 text-indigo-700 border-indigo-200',
-        border: 'border-indigo-300',
+        shortLabel: 'Chuyên nghiệp',
+        badge: 'bg-blue-50 text-blue-800 border-blue-200/90',
+        border: 'border-blue-300',
+        dot: 'bg-blue-600',
       }
     case 'WARNING':
       return {
         label: 'Cấp 3 · Cảnh báo',
-        badge: 'bg-amber-50 text-amber-800 border-amber-300',
+        shortLabel: 'Cảnh báo',
+        badge: 'bg-amber-50 text-amber-900 border-amber-300/90',
         border: 'border-amber-400',
+        dot: 'bg-amber-500',
       }
     case 'ESCALATED':
       return {
         label: 'Cấp 4 · Cảnh báo cuối',
-        badge: 'bg-rose-50 text-rose-700 border-rose-300',
+        shortLabel: 'Pháp chế',
+        badge: 'bg-rose-50 text-rose-800 border-rose-300/90',
         border: 'border-rose-400',
+        dot: 'bg-rose-600',
       }
     default:
       return {
         label: tone,
+        shortLabel: tone,
         badge: 'bg-slate-100 text-slate-700 border-slate-200',
         border: 'border-slate-300',
+        dot: 'bg-slate-400',
       }
   }
 }
 
 export function tierBadge(tier: string): string {
-  if (tier?.startsWith('A')) return 'bg-emerald-50 text-emerald-700 border-emerald-200'
-  if (tier?.startsWith('B')) return 'bg-sky-50 text-sky-700 border-sky-200'
-  if (tier?.startsWith('C')) return 'bg-amber-50 text-amber-800 border-amber-200'
-  return 'bg-rose-50 text-rose-700 border-rose-200'
+  if (tier?.startsWith('A')) return 'bg-emerald-50 text-emerald-800 border-emerald-200/90'
+  if (tier?.startsWith('B')) return 'bg-sky-50 text-sky-800 border-sky-200/90'
+  if (tier?.startsWith('C')) return 'bg-amber-50 text-amber-900 border-amber-200/90'
+  return 'bg-rose-50 text-rose-800 border-rose-200/90'
 }

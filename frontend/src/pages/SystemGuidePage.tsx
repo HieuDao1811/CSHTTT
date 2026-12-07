@@ -1,6 +1,18 @@
 import { useEffect, useState } from 'react'
-import { CheckCircle2, ExternalLink, KeyRound, Mail, RefreshCw, Server, XCircle } from 'lucide-react'
+import {
+  ArrowRight,
+  CheckCircle2,
+  ExternalLink,
+  KeyRound,
+  Layers,
+  Mail,
+  RefreshCw,
+  Server,
+  Sparkles,
+  XCircle,
+} from 'lucide-react'
 import { api } from '../api/client'
+import { NoticeBanner, PageHeader } from '../components/UiPrimitives'
 import type { SystemStatus } from '../types'
 
 export default function SystemGuidePage() {
@@ -8,16 +20,20 @@ export default function SystemGuidePage() {
   const [messages, setMessages] = useState<any[]>([])
   const [geminiKey, setGeminiKey] = useState('')
   const [geminiModel, setGeminiModel] = useState('gemini-4-hydrogen')
-  const [notice, setNotice] = useState<string | null>(null)
+  const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
+  const [loading, setLoading] = useState(false)
 
   const load = async () => {
+    setLoading(true)
     try {
       const [st, mp] = await Promise.all([api.getSystemStatus(), api.getMailpitMessages()])
       setStatus(st)
       setGeminiModel(st.ai_engine.gemini_model)
       setMessages(mp.messages || [])
     } catch (e: any) {
-      setNotice(`Lỗi kiểm tra hệ thống: ${e.message}`)
+      setNotice({ type: 'err', text: `Lỗi kiểm tra hệ thống: ${e.message}` })
+    } finally {
+      setLoading(false)
     }
   }
 
@@ -33,186 +49,257 @@ export default function SystemGuidePage() {
         gemini_model: geminiModel,
       })
       setStatus(updated)
-      setNotice(`Đã cập nhật AI Engine: ${updated.ai_engine.active_provider}`)
+      setNotice({ type: 'ok', text: `Đã cập nhật AI Engine: ${updated.ai_engine.active_provider}` })
       setGeminiKey('')
     } catch (err: any) {
-      setNotice(`Lỗi cấu hình: ${err.message}`)
+      setNotice({ type: 'err', text: `Lỗi cấu hình: ${err.message}` })
     }
   }
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Kiến trúc Frappe/ERPNext & Kịch bản Demo</h1>
-          <p className="text-sm text-slate-500">
-            Nhóm thực hiện: <strong>Đào Hữu Hiếu · Bùi Văn Tân · Trương Hoài Nhân</strong> — Chủ đề 5: Tự động hóa Đối soát Tài chính & Thu hồi Công nợ
-          </p>
-        </div>
-        <button
-          onClick={load}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-        >
-          <RefreshCw className="h-4 w-4" /> Kiểm tra lại
-        </button>
-      </div>
+      <PageHeader
+        title="Kiến trúc Frappe / ERPNext & Kịch bản Demo"
+        subtitle="Nhóm thực hiện: Đào Hữu Hiếu · Bùi Văn Tân · Trương Hoài Nhân — Chủ đề 5: Tự động hóa Đối soát Tài chính & Thu hồi Công nợ"
+        actions={
+          <button type="button" onClick={load} className="btn-secondary text-xs">
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" /> Kiểm tra trạng thái
+          </button>
+        }
+      />
 
-      {notice && (
-        <div className="rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-900">{notice}</div>
-      )}
+      {notice && <NoticeBanner type={notice.type} text={notice.text} onClose={() => setNotice(null)} />}
 
-      {/* Service Health Cards */}
+      {/* Service Health Telemetry Cards */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="surface-card p-5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase text-slate-500">Frappe / ERPNext v15</span>
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Frappe / ERPNext v15</span>
             {status?.erpnext.connected ? (
-              <CheckCircle2 className="h-5 w-5 text-emerald-500" />
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" /> Online
+              </span>
             ) : (
-              <XCircle className="h-5 w-5 text-rose-500" />
+              <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700">
+                <XCircle className="h-3.5 w-3.5" aria-hidden="true" /> Offline
+              </span>
             )}
           </div>
-          <div className="mt-2 font-bold text-slate-900">{status?.erpnext.company || 'VietTech Solutions Co., Ltd'}</div>
-          <div className="mt-1 text-xs text-slate-500">Site: {status?.erpnext.site} · Tiền tệ: {status?.erpnext.currency}</div>
+          <div className="mt-2.5 text-base font-bold text-slate-900">
+            {status?.erpnext.company || 'VietTech Solutions Co., Ltd'}
+          </div>
+          <div className="mt-1 font-mono text-xs text-slate-500">
+            Site: {status?.erpnext.site || '—'} · {status?.erpnext.currency || 'VND'}
+          </div>
           <a
             href={status?.erpnext.url || 'http://localhost:8080'}
             target="_blank"
             rel="noreferrer"
-            className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:underline"
+            className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"
           >
-            Mở giao diện ERPNext ({status?.erpnext.url}) <ExternalLink className="h-3.5 w-3.5" />
+            Mở giao diện ERPNext ({status?.erpnext.url || 'localhost:8080'})
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
           </a>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="surface-card p-5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase text-slate-500">Mailpit SMTP Sandbox</span>
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Mailpit SMTP Sandbox</span>
             {status?.mailpit.connected ? (
-              <CheckCircle2 className="h-5 w-5 text-emerald-500" />
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" /> Online
+              </span>
             ) : (
-              <XCircle className="h-5 w-5 text-rose-500" />
+              <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700">
+                <XCircle className="h-3.5 w-3.5" aria-hidden="true" /> Offline
+              </span>
             )}
           </div>
-          <div className="mt-2 font-bold text-slate-900">{status?.mailpit.messages_count ?? 0} email đã gửi</div>
-          <div className="mt-1 text-xs text-slate-500">SMTP: {status?.mailpit.smtp}</div>
+          <div className="tabular-nums-strict mt-2.5 text-base font-bold text-slate-900">
+            {status?.mailpit.messages_count ?? 0} email đã gửi
+          </div>
+          <div className="mt-1 font-mono text-xs text-slate-500">SMTP: {status?.mailpit.smtp || 'localhost:1025'}</div>
           <a
             href="http://localhost:8025"
             target="_blank"
             rel="noreferrer"
-            className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-sky-600 hover:underline"
+            className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-sky-700 hover:underline"
           >
-            Mở Hộp thư Mailpit (localhost:8025) <ExternalLink className="h-3.5 w-3.5" />
+            Mở Hộp thư Mailpit (localhost:8025) <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
           </a>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="surface-card p-5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase text-slate-500">AI Debt Collection Engine</span>
-            <Server className="h-5 w-5 text-indigo-600" />
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">AI Debt Collection Engine</span>
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
+              <Server className="h-4 w-4" aria-hidden="true" />
+            </span>
           </div>
-          <div className="mt-2 text-sm font-bold text-slate-900">{status?.ai_engine.active_provider}</div>
-          <div className="mt-1 text-xs text-slate-500">
-            API Docs:{' '}
-            <a href="http://localhost:8000/docs" target="_blank" rel="noreferrer" className="text-indigo-600 underline">
-              localhost:8000/docs
-            </a>
+          <div className="mt-2.5 text-sm font-bold text-slate-900">
+            {status?.ai_engine.active_provider || 'Vietnamese Financial NLG Engine'}
           </div>
+          <div className="mt-1 text-xs text-slate-500">FastAPI Backend · Port 8000</div>
+          <a
+            href="http://localhost:8000/docs"
+            target="_blank"
+            rel="noreferrer"
+            className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"
+          >
+            Mở Swagger API Docs (localhost:8000/docs) <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+          </a>
         </div>
       </div>
 
       {/* Optional Gemini Key Config */}
-      <form onSubmit={handleSaveAiConfig} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="flex items-center gap-2">
-          <KeyRound className="h-5 w-5 text-indigo-600" />
-          <h2 className="text-base font-bold text-slate-900">Cấu hình Google Gemini API (Tùy chọn)</h2>
+      <form onSubmit={handleSaveAiConfig} className="surface-card p-6">
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
+            <KeyRound className="h-4 w-4" aria-hidden="true" />
+          </span>
+          <div>
+            <h2 className="text-base font-bold text-slate-900">Cấu hình Google Gemini API (Tùy chọn)</h2>
+            <p className="text-xs text-slate-500">
+              Tích hợp sẵn Vietnamese Financial NLG Engine Fallback hoạt động 100% offline. Nhập API Key để nâng cấp sang Google Gemini (<code className="rounded bg-slate-100 px-1 font-mono">google-genai</code> SDK).
+            </p>
+          </div>
         </div>
-        <p className="mt-1 text-xs text-slate-500">
-          Hệ thống đã tích hợp sẵn bộ tạo ngôn ngữ tài chính tiếng Việt (Fallback Engine) hoạt động 100% không cần khóa API. Nếu bạn nhập GEMINI_API_KEY, AI Agent sẽ tự động nâng cấp sang gọi Google Gemini (<code className="rounded bg-slate-100 px-1">google-genai</code> SDK).
-        </p>
-        <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
+        <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
           <input
             type="password"
             value={geminiKey}
             onChange={(e) => setGeminiKey(e.target.value)}
             placeholder="Nhập GEMINI_API_KEY (để trống nếu dùng Fallback)"
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            className="input-base"
           />
           <input
             type="text"
             value={geminiModel}
             onChange={(e) => setGeminiModel(e.target.value)}
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            className="input-base font-mono"
           />
-          <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
+          <button type="submit" className="btn-primary">
             Áp dụng Cấu hình AI
           </button>
         </div>
       </form>
 
       {/* Recent Sent Emails in Mailpit */}
-      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="mb-3 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Mail className="h-5 w-5 text-sky-600" />
+      <section className="surface-card p-6">
+        <div className="mb-4 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-50 text-sky-600">
+              <Mail className="h-4 w-4" aria-hidden="true" />
+            </span>
             <h2 className="text-base font-bold text-slate-900">Email nhắc nợ đã gửi gần đây (Mailpit)</h2>
           </div>
-          <a href="http://localhost:8025" target="_blank" rel="noreferrer" className="text-xs font-semibold text-sky-600 hover:underline">
-            Xem tất cả trên Mailpit →
+          <a
+            href="http://localhost:8025"
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 hover:underline"
+          >
+            Xem tất cả trên Mailpit <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           </a>
         </div>
         {messages.length === 0 ? (
-          <p className="text-xs text-slate-500">Chưa có email nào được gửi. Hãy sang tab AI Thu hồi Công nợ để duyệt và gửi email đầu tiên!</p>
+          <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 p-5 text-center text-xs text-slate-500">
+            Chưa có email nào được gửi. Hãy sang tab <strong>AI Thu hồi Công nợ</strong> để duyệt và gửi email đầu tiên!
+          </p>
         ) : (
           <div className="divide-y divide-slate-100">
             {messages.slice(0, 6).map((m: any) => (
-              <div key={m.ID} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-sm">
-                <div>
-                  <div className="font-semibold text-slate-900">{m.Subject}</div>
-                  <div className="text-xs text-slate-500">
-                    Tới: {m.To?.map((t: any) => t.Address).join(', ')}
+              <div key={m.ID} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+                <div className="min-w-0">
+                  <div className="truncate font-semibold text-slate-900">{m.Subject}</div>
+                  <div className="mt-0.5 text-xs text-slate-500">
+                    Tới: <span className="font-mono">{m.To?.map((t: any) => t.Address).join(', ')}</span>
                   </div>
                 </div>
-                <span className="text-xs text-slate-400">{new Date(m.Created).toLocaleString('vi-VN')}</span>
+                <span className="font-mono text-xs text-slate-400">
+                  {new Date(m.Created).toLocaleString('vi-VN')}
+                </span>
               </div>
             ))}
           </div>
         )}
-      </div>
+      </section>
 
       {/* Demo Walkthrough Script */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <div className="rounded-xl border border-sky-200 bg-sky-50/40 p-5">
-          <h3 className="font-bold text-sky-900">Kịch bản Demo GIỮA KỲ (Nghiên cứu & Mô phỏng ERPNext)</h3>
-          <ol className="mt-2.5 list-decimal space-y-2 pl-5 text-xs leading-relaxed text-slate-700">
-            <li>
-              <strong>Hệ thống Hóa đơn & AR/AP:</strong> Vào tab <em>Hóa đơn AR/AP</em> → xem Sales Invoice (có hóa đơn chia kỳ Payment Schedule 50/50, thu từng phần Minh Phát) & Purchase Invoice, bấm link mở trực tiếp chứng từ trên ERPNext (<code>localhost:8080</code>).
+      <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+        <section className="surface-card border-t-[3px] border-t-sky-500 p-6">
+          <div className="flex items-center gap-2">
+            <Layers className="h-5 w-5 text-sky-600" aria-hidden="true" />
+            <h3 className="font-bold text-slate-900">Kịch bản Demo GIỮA KỲ (Mô phỏng ERPNext)</h3>
+          </div>
+          <ol className="mt-4 space-y-3 text-xs leading-relaxed text-slate-700">
+            <li className="flex gap-3">
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-sky-100 font-mono text-[11px] font-bold text-sky-800">
+                1
+              </span>
+              <span>
+                <strong>Hệ thống Hóa đơn & AR/AP:</strong> Vào tab <em>Hóa đơn AR/AP</em> → xem Sales Invoice (có hóa đơn chia kỳ Payment Schedule 50/50, thu từng phần Minh Phát) & Purchase Invoice, bấm link mở trực tiếp chứng từ trên ERPNext (<code className="font-mono">localhost:8080</code>).
+              </span>
             </li>
-            <li>
-              <strong>Tự động Đối soát Ngân hàng:</strong> Vào tab <em>Đối soát Ngân hàng</em> → bấm <strong>Nạp Sao kê Vietcombank Mẫu</strong> → xem thuật toán tự khớp độ tin cậy cao (An Phát 95%, Minh Phát thu 1 phần, VietCloud AP, Hoàng Long khớp theo tên+số tiền, và 1 giao dịch ngoại lệ không khớp) → bấm <strong>Xác nhận Đối soát</strong> để tạo <code>Payment Entry</code> & liên kết <code>Bank Transaction Payments</code> trực tiếp trên ERPNext.
+            <li className="flex gap-3">
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-sky-100 font-mono text-[11px] font-bold text-sky-800">
+                2
+              </span>
+              <span>
+                <strong>Tự động Đối soát Ngân hàng:</strong> Vào tab <em>Đối soát Ngân hàng</em> → bấm <strong>Nạp Sao kê Vietcombank Mẫu</strong> → xem thuật toán tự khớp độ tin cậy cao (An Phát 95%, Minh Phát thu 1 phần, VietCloud AP, Hoàng Long và 1 ngoại lệ) → bấm <strong>Xác nhận Đối soát</strong> để tạo <code className="font-mono">Payment Entry</code>.
+              </span>
             </li>
-            <li>
-              <strong>Phân bổ Ngân sách Dự án:</strong> Vào tab <em>Ngân sách Dự án</em> → xem 3 dự án (dự án AI Debt đã đạt ~93% mức Cảnh báo), thử <strong>Ghi nhận chi phí</strong> hoặc <strong>Phân bổ Ngân sách mới</strong> trực tiếp vào DocType <code>Budget</code> của ERPNext.
+            <li className="flex gap-3">
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-sky-100 font-mono text-[11px] font-bold text-sky-800">
+                3
+              </span>
+              <span>
+                <strong>Phân bổ Ngân sách Dự án:</strong> Vào tab <em>Ngân sách Dự án</em> → xem 3 dự án (dự án AI Debt đạt ~93% mức Cảnh báo), thử <strong>Ghi nhận chi phí</strong> hoặc <strong>Phân bổ Ngân sách mới</strong> trực tiếp vào DocType <code className="font-mono">Budget</code>.
+              </span>
             </li>
           </ol>
-        </div>
+        </section>
 
-        <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-5">
-          <h3 className="font-bold text-indigo-900">Kịch bản Demo CUỐI KỲ (ERPNext + AI Agent Thu hồi Công nợ)</h3>
-          <ol className="mt-2.5 list-decimal space-y-2 pl-5 text-xs leading-relaxed text-slate-700">
-            <li>
-              <strong>Phân tích Uy tín Khách nợ (Credit Scoring):</strong> Vào tab <em>AI Thu hồi Công nợ</em> → so sánh <strong>An Phát</strong> (Hạng A ~90đ, quá hạn 6 ngày → <strong>Mềm dẻo</strong>) vs <strong>Đại Nam</strong> (Hạng C, hay trả trễ → <strong>Cảnh báo</strong>) vs <strong>Hưng Thịnh</strong> (Hạng D, thất hứa cam kết, quá hạn 68 ngày → <strong>Cảnh báo cuối/Pháp chế</strong>).
+        <section className="surface-card border-t-[3px] border-t-blue-600 p-6">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-5 w-5 text-blue-600" aria-hidden="true" />
+            <h3 className="font-bold text-slate-900">Kịch bản Demo CUỐI KỲ (ERPNext + AI Agent)</h3>
+          </div>
+          <ol className="mt-4 space-y-3 text-xs leading-relaxed text-slate-700">
+            <li className="flex gap-3">
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-blue-100 font-mono text-[11px] font-bold text-blue-800">
+                1
+              </span>
+              <span>
+                <strong>Phân tích Uy tín Khách nợ (Credit Scoring):</strong> Vào tab <em>AI Thu hồi Công nợ</em> → so sánh <strong>An Phát</strong> (Hạng A ~90đ → <strong>Mềm dẻo</strong>) vs <strong>Đại Nam</strong> (Hạng C → <strong>Cảnh báo</strong>) vs <strong>Hưng Thịnh</strong> (Hạng D, quá hạn 68 ngày → <strong>Cảnh báo cuối/Pháp chế</strong>).
+              </span>
             </li>
-            <li>
-              <strong>Guardrail bảo vệ (Tranh chấp & Cam kết):</strong> Chọn <strong>Tâm Đức</strong> (đang có <code>dispute_reason</code> trên ERPNext <code>Debt Follow Up</code>) → AI tự động tạm dừng, không gửi nhắc nợ gây mất lòng khách hàng.
+            <li className="flex gap-3">
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-blue-100 font-mono text-[11px] font-bold text-blue-800">
+                2
+              </span>
+              <span>
+                <strong>Guardrail bảo vệ (Tranh chấp & Cam kết):</strong> Chọn <strong>Tâm Đức</strong> (đang có <code className="font-mono">dispute_reason</code> trên ERPNext <code className="font-mono">Debt Follow Up</code>) → AI tự động tạm dừng, không gửi nhắc nợ.
+              </span>
             </li>
-            <li>
-              <strong>Human-in-the-loop & Kiểm tra số dư trước gửi:</strong> Chọn <strong>An Phát</strong> hoặc <strong>Hưng Thịnh</strong> → bấm <strong>AI Tự chọn Giọng & Soạn thư</strong> → duyệt và gửi → mở <strong>Mailpit (<code>localhost:8025</code>)</strong> xem email thực tế đã gửi và kiểm tra bảng con <code>Reminder Event</code> ngay trên ERPNext!
+            <li className="flex gap-3">
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-blue-100 font-mono text-[11px] font-bold text-blue-800">
+                3
+              </span>
+              <span>
+                <strong>Human-in-the-loop & Kiểm tra số dư:</strong> Chọn <strong>An Phát</strong> hoặc <strong>Hưng Thịnh</strong> → bấm <strong>AI Tự chọn Giọng & Soạn thư</strong> → duyệt và gửi → mở <strong>Mailpit</strong> xem email thực tế và kiểm tra Child Table <code className="font-mono">Reminder Event</code>!
+              </span>
             </li>
-            <li>
-              <strong>Chặn gửi khi vừa đối soát xong:</strong> Thử đối soát khoản 55tr của <strong>Hoàng Long</strong> ở tab Đối soát Ngân hàng, sau đó bấm Gửi thư cho Hoàng Long → hệ thống kiểm tra số dư ERPNext = 0 VND và tự động <strong>HỦY GỬI (Skipped - Paid)</strong>!
+            <li className="flex gap-3">
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-blue-100 font-mono text-[11px] font-bold text-blue-800">
+                4
+              </span>
+              <span>
+                <strong>Chặn gửi khi vừa đối soát xong:</strong> Đối soát khoản 55tr của <strong>Hoàng Long</strong> ở tab Đối soát Ngân hàng, sau đó thử gửi thư → hệ thống kiểm tra số dư = 0 VND và tự động <strong>HỦY GỬI (Skipped - Paid)</strong>!
+              </span>
             </li>
           </ol>
-        </div>
+        </section>
       </div>
     </div>
   )

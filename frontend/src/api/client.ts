@@ -6,12 +6,17 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     ...options,
   })
   if (!res.ok) {
+    const raw = await res.text()
     let msg = `HTTP ${res.status}`
-    try {
-      const data = await res.json()
-      msg = data.detail || JSON.stringify(data)
-    } catch {
-      msg = await res.text()
+    if (raw) {
+      try {
+        const data = JSON.parse(raw)
+        msg = data.detail || JSON.stringify(data)
+      } catch {
+        msg = raw
+      }
+    } else if (res.status >= 500) {
+      msg = `Backend FastAPI (:8000) chưa sẵn sàng hoặc ERPNext đang tắt (HTTP ${res.status}). Vui lòng chạy .\\start.ps1 để khởi động đầy đủ dịch vụ.`
     }
     throw new Error(msg)
   }
