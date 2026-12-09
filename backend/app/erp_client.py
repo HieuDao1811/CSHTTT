@@ -7,12 +7,16 @@ project budgets, Debt Follow Up records, and Reminder Event audit trails live in
 from __future__ import annotations
 
 import json
+import logging
+import threading
 import urllib.parse
 from typing import Any, Dict, List, Optional
 
 import requests
 
 from .config import settings
+
+logger = logging.getLogger(__name__)
 
 
 class ERPNextError(Exception):
@@ -25,47 +29,76 @@ class ERPNextError(Exception):
 class ERPNextClient:
     def __init__(self) -> None:
         self.base_url = settings.erpnext_url.rstrip("/")
-        self.session = requests.Session()
-        self.session.headers.update({"Accept": "application/json"})
-        self._authenticated = False
-        self._apply_auth()
+        self._local = threading.local()
+        self._auth_lock = threading.Lock()
+        self._auth_mode = "token" if (settings.erpnext_api_key and settings.erpnext_api_secret) else "session"
+        self._shared_cookies: Dict[str, str] = {}
 
-    def _apply_auth(self) -> None:
-        if settings.erpnext_api_key and settings.erpnext_api_secret:
-            self.session.headers["Authorization"] = (
+    def _get_session(self) -> requests.Session:
+        sess = getattr(self._local, "session", None)
+        if sess is None:
+            sess = requests.Session()
+            sess.headers.update({"Accept": "application/json"})
+            self._local.session = sess
+        return sess
+
+    def _apply_auth(self, sess: requests.Session) -> None:
+        if self._auth_mode == "token" and settings.erpnext_api_key and settings.erpnext_api_secret:
+            sess.headers["Authorization"] = (
                 f"token {settings.erpnext_api_key}:{settings.erpnext_api_secret}"
             )
-            self._authenticated = True
-
-    def ensure_auth(self) -> None:
-        if self._authenticated:
             return
-        r = self.session.post(
-            f"{self.base_url}/api/method/login",
-            data={
-                "usr": settings.erpnext_admin_user,
-                "pwd": settings.erpnext_admin_password,
-            },
-            timeout=15,
-        )
-        if r.status_code >= 400:
-            raise ERPNextError(r.status_code, f"ERPNext login failed: {r.text[:300]}")
-        self._authenticated = True
+        sess.headers.pop("Authorization", None)
+        if self._shared_cookies:
+            sess.cookies.update(self._shared_cookies)
+
+    def ensure_auth(self, force_session_login: bool = False) -> None:
+        sess = self._get_session()
+        if not force_session_login:
+            if self._auth_mode == "token" and settings.erpnext_api_key and settings.erpnext_api_secret:
+                self._apply_auth(sess)
+                return
+            if self._shared_cookies:
+                self._apply_auth(sess)
+                return
+
+        with self._auth_lock:
+            # Double-check inside lock to avoid thundering herd logins
+            if not force_session_login and self._shared_cookies:
+                self._apply_auth(sess)
+                return
+            login_sess = requests.Session()
+            login_sess.headers.update({"Accept": "application/json"})
+            try:
+                r = login_sess.post(
+                    f"{self.base_url}/api/method/login",
+                    data={
+                        "usr": settings.erpnext_admin_user,
+                        "pwd": settings.erpnext_admin_password,
+                    },
+                    timeout=15,
+                )
+            except requests.RequestException as exc:
+                raise ERPNextError(503, f"Cannot reach ERPNext at {self.base_url}: {exc}") from exc
+            if r.status_code >= 400:
+                raise ERPNextError(r.status_code, f"ERPNext login failed: {r.text[:300]}")
+            self._auth_mode = "session"
+            self._shared_cookies = login_sess.cookies.get_dict()
+            self._apply_auth(sess)
 
     def _request(self, method: str, path: str, retry_auth: bool = True, **kwargs) -> Any:
         self.ensure_auth()
+        sess = self._get_session()
         url = f"{self.base_url}{path}"
         timeout = kwargs.pop("timeout", 30)
         try:
-            r = self.session.request(method, url, timeout=timeout, **kwargs)
+            r = sess.request(method, url, timeout=timeout, **kwargs)
         except requests.RequestException as exc:
             raise ERPNextError(503, f"Cannot reach ERPNext at {self.base_url}: {exc}") from exc
 
         if r.status_code in (401, 403) and retry_auth:
-            # Fallback from expired token/cookie to fresh session login
-            self.session.headers.pop("Authorization", None)
-            self._authenticated = False
-            self.ensure_auth()
+            logger.warning("ERPNext auth rejected (%s) on %s %s; refreshing session", r.status_code, method, path)
+            self.ensure_auth(force_session_login=True)
             return self._request(method, path, retry_auth=False, timeout=timeout, **kwargs)
 
         if r.status_code >= 400:
@@ -98,8 +131,11 @@ class ERPNextClient:
         fields: Optional[List[str]] = None,
         order_by: Optional[str] = None,
         limit: int = 200,
+        limit_start: int = 0,
     ) -> List[Dict[str, Any]]:
         params: Dict[str, Any] = {"limit_page_length": limit}
+        if limit_start > 0:
+            params["limit_start"] = limit_start
         if filters is not None:
             params["filters"] = json.dumps(filters)
         if fields is not None:
@@ -109,6 +145,35 @@ class ERPNextClient:
         encoded_dt = urllib.parse.quote(doctype, safe="")
         res = self._request("GET", f"/api/resource/{encoded_dt}", params=params)
         return res if isinstance(res, list) else []
+
+    def get_all(
+        self,
+        doctype: str,
+        filters: Any = None,
+        fields: Optional[List[str]] = None,
+        order_by: Optional[str] = None,
+        page_size: int = 200,
+        max_records: int = 5000,
+    ) -> List[Dict[str, Any]]:
+        """Paginated fetch so large datasets are never silently truncated by a fixed limit."""
+        rows: List[Dict[str, Any]] = []
+        start = 0
+        while len(rows) < max_records:
+            chunk = self.get_list(
+                doctype,
+                filters=filters,
+                fields=fields,
+                order_by=order_by,
+                limit=min(page_size, max_records - len(rows)),
+                limit_start=start,
+            )
+            if not chunk:
+                break
+            rows.extend(chunk)
+            if len(chunk) < page_size:
+                break
+            start += len(chunk)
+        return rows
 
     def get_doc(self, doctype: str, name: str) -> Dict[str, Any]:
         encoded_dt = urllib.parse.quote(doctype, safe="")
