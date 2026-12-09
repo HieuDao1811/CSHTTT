@@ -6,11 +6,16 @@ verified ERPNext accounting history (Sales Invoices, Payment Entries, Debt Follo
 
 from __future__ import annotations
 
+import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from typing import Any, Dict, List, Optional
 
 from ..erp_client import erp
 from .financials import get_customer_emails, get_sales_invoices
+from .policy_config import get_debt_policy
+
+logger = logging.getLogger(__name__)
 
 
 def _parse_date(val: Optional[str]) -> Optional[date]:
@@ -25,61 +30,91 @@ def _parse_date(val: Optional[str]) -> Optional[date]:
 def _build_invoice_payment_dates() -> Dict[str, date]:
     """Map Sales Invoice name -> latest Payment Entry posting_date."""
     payment_dates: Dict[str, date] = {}
-    entries = erp.get_list(
+    entries = erp.get_all(
         "Payment Entry",
         filters={"docstatus": 1, "payment_type": "Receive"},
         fields=["name", "posting_date"],
-        limit=300,
     )
-    for pe in entries:
+    if not entries:
+        return payment_dates
+
+    def _fetch_pe(pe: Dict[str, Any]):
         pdate = _parse_date(pe.get("posting_date"))
         if not pdate:
-            continue
+            return pdate, []
         try:
             full = erp.get_doc("Payment Entry", pe["name"])
-            for ref in full.get("references", []):
+            return pdate, full.get("references", [])
+        except Exception as exc:
+            logger.warning("Failed reading Payment Entry %s: %s", pe.get("name"), exc)
+            return pdate, []
+
+    with ThreadPoolExecutor(max_workers=min(6, len(entries))) as pool:
+        for pdate, refs in pool.map(_fetch_pe, entries):
+            if not pdate:
+                continue
+            for ref in refs:
                 if ref.get("reference_doctype") == "Sales Invoice":
                     inv_name = ref.get("reference_name")
                     if inv_name and (inv_name not in payment_dates or pdate > payment_dates[inv_name]):
                         payment_dates[inv_name] = pdate
-        except Exception:
-            continue
     return payment_dates
 
 
 def _get_credit_limits() -> Dict[str, float]:
     limits: Dict[str, float] = {}
-    customers = erp.get_list("Customer", fields=["name"], limit=200)
-    for c in customers:
+    customers = erp.get_all("Customer", fields=["name"])
+    if not customers:
+        return limits
+
+    def _fetch_limit(c: Dict[str, Any]):
         try:
             full = erp.get_doc("Customer", c["name"])
             cl_rows = full.get("credit_limits") or []
             if cl_rows:
-                limits[c["name"]] = float(cl_rows[0].get("credit_limit") or 0)
-        except Exception:
-            continue
+                return c["name"], float(cl_rows[0].get("credit_limit") or 0)
+        except Exception as exc:
+            logger.warning("Failed reading Customer credit limit %s: %s", c.get("name"), exc)
+        return c["name"], None
+
+    with ThreadPoolExecutor(max_workers=min(6, len(customers))) as pool:
+        for cname, lim in pool.map(_fetch_limit, customers):
+            if lim is not None:
+                limits[cname] = lim
     return limits
 
 
+def _is_payment_claim_record(follow_up: Dict[str, Any]) -> bool:
+    dispute = (follow_up.get("dispute_reason") or "").strip()
+    return follow_up.get("status") == "Paused" or dispute.startswith("[KH BÁO ĐÃ CK]")
+
+
 def _get_follow_up_signals() -> Dict[str, Dict[str, Any]]:
-    """Aggregate broken promises and disputes per customer from ERPNext Debt Follow Up."""
+    """Aggregate broken promises, payment claims and true disputes per customer from ERPNext Debt Follow Up."""
     today = date.today()
     signals: Dict[str, Dict[str, Any]] = {}
     try:
-        fups = erp.get_list(
+        fups = erp.get_all(
             "Debt Follow Up",
             fields=["name", "customer", "invoice", "status", "promise_date", "dispute_reason", "outstanding_amount"],
-            limit=300,
         )
-    except Exception:
+    except Exception as exc:
+        logger.warning("Could not load Debt Follow Up signals: %s", exc)
         return signals
 
     for f in fups:
         cust = f.get("customer")
         if not cust:
             continue
-        sig = signals.setdefault(cust, {"broken_promises": 0, "active_disputes": 0, "active_promises": 0})
-        if f.get("status") == "Disputed" or (f.get("dispute_reason") or "").strip():
+        sig = signals.setdefault(
+            cust,
+            {"broken_promises": 0, "active_disputes": 0, "active_promises": 0, "payment_claims": 0},
+        )
+        dispute_txt = (f.get("dispute_reason") or "").strip()
+        if _is_payment_claim_record(f):
+            if f.get("status") != "Resolved":
+                sig["payment_claims"] += 1
+        elif f.get("status") == "Disputed" or (dispute_txt and f.get("status") != "Resolved"):
             sig["active_disputes"] += 1
         pdate = _parse_date(f.get("promise_date"))
         if pdate and f.get("status") != "Resolved":
@@ -94,22 +129,37 @@ def recommended_tone_for_invoice(
     credit_score: float,
     overdue_days: int,
     broken_promises: int = 0,
+    policy: Optional[Dict[str, Any]] = None,
 ) -> str:
-    if overdue_days >= 60 or (credit_score < 38 and overdue_days >= 30) or (broken_promises > 0 and overdue_days >= 45):
+    """
+    Determine reminder tone respecting ERPNext Single DocType `Debt Policy` thresholds:
+      - 1 .. soft_max_overdue_days   -> SOFT (default 14)
+      - .. firm_max_overdue_days     -> FIRM (default 30)
+      - .. warning_max_overdue_days  -> WARNING (default 60)
+      - >= warning_max_overdue_days  -> ESCALATED (or > warning_max_overdue_days when customized)
+    """
+    pol = policy or {}
+    soft_max = max(1, int(pol.get("soft_max_overdue_days", 14)))
+    firm_max = max(soft_max + 1, int(pol.get("firm_max_overdue_days", 30)))
+    warn_max = max(firm_max + 1, int(pol.get("warning_max_overdue_days", 60)))
+
+    if overdue_days >= warn_max or (credit_score < 38 and overdue_days >= firm_max) or (broken_promises > 0 and overdue_days >= max(firm_max + 15, warn_max - 15)):
         return "ESCALATED"
-    if overdue_days >= 31 or credit_score < 50 or broken_promises > 0:
+    if overdue_days > firm_max or credit_score < 50 or broken_promises > 0:
         return "WARNING"
-    if overdue_days >= 15 or credit_score < 72:
+    if overdue_days > soft_max or credit_score < 72:
         return "FIRM"
     return "SOFT"
 
 
 def compute_all_customer_credit_profiles(
     sales_invoices: Optional[List[Dict[str, Any]]] = None,
+    policy: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Dict[str, Any]]:
     today = date.today()
     if sales_invoices is None:
         sales_invoices = get_sales_invoices(include_schedule=False)
+    active_policy = policy if policy is not None else get_debt_policy()
 
     payment_dates = _build_invoice_payment_dates()
     credit_limits = _get_credit_limits()
@@ -250,11 +300,11 @@ def compute_all_customer_credit_profiles(
             risk_tier = "D - Rui ro cao"
             tier_label = "Hạng D - Rủi ro cao"
 
-        rec_tone = recommended_tone_for_invoice(score, max_overdue_days, broken_promises)
+        rec_tone = recommended_tone_for_invoice(score, max_overdue_days, broken_promises, policy=active_policy)
 
         profiles[customer] = {
             "customer": customer,
-            "email": emails.get(customer, "customer@example.vn"),
+            "email": emails.get(customer, ""),
             "credit_score": score,
             "risk_tier": risk_tier,
             "tier_label": tier_label,
@@ -271,6 +321,7 @@ def compute_all_customer_credit_profiles(
             "credit_utilization_pct": utilization_pct,
             "broken_promises": broken_promises,
             "active_disputes": active_disputes,
+            "payment_claims": sig.get("payment_claims", 0),
             "factors": factors,
             "evaluated_at": today.isoformat(),
         }

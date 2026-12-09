@@ -47,6 +47,7 @@ class DraftReminderRequest(BaseModel):
     invoice_name: str
     tone_override: Optional[str] = None  # SOFT, FIRM, WARNING, ESCALATED
     custom_note: str = ""
+    bypass_guardrail: bool = False
 
 
 class UpdateGuardrailRequest(BaseModel):

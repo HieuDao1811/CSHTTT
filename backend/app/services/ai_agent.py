@@ -13,16 +13,19 @@ AI Debt Collection Agent Service (Final-term Module)
 from __future__ import annotations
 
 import json
+import logging
 import re
 from datetime import date, datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from ..config import settings
 from ..erp_client import erp
 from .credit_scoring import compute_all_customer_credit_profiles, recommended_tone_for_invoice
-from .financials import get_sales_invoices
+from .financials import get_company_bank_info, get_sales_invoices
 from .policy_config import get_debt_policy
 from .policy_rag import retrieve_policy_citations
+
+logger = logging.getLogger(__name__)
 
 TONE_META = {
     "SOFT": {
@@ -98,19 +101,19 @@ def _evaluate_data_quality(inv: Dict[str, Any], email: str) -> Dict[str, Any]:
     }
 
 
-def sync_overdue_follow_ups() -> List[Dict[str, Any]]:
+def sync_overdue_follow_ups(read_only: bool = False) -> List[Dict[str, Any]]:
     """
     Scan all submitted Sales Invoices in ERPNext, compute live credit profiles,
-    and upsert corresponding `Debt Follow Up` documents in ERPNext.
+    and optionally upsert corresponding `Debt Follow Up` documents in ERPNext.
     """
-    invoices = get_sales_invoices(include_schedule=True)
-    profiles = compute_all_customer_credit_profiles(invoices)
     policy = get_debt_policy()
+    invoices = get_sales_invoices(include_schedule=True)
+    profiles = compute_all_customer_credit_profiles(invoices, policy=policy)
+    inv_by_name = {i["name"]: i for i in invoices}
 
-    existing_list = erp.get_list(
+    existing_list = erp.get_all(
         "Debt Follow Up",
         fields=["name", "invoice", "customer", "status", "promise_date", "dispute_reason"],
-        limit=300,
     )
     by_invoice = {row["invoice"]: row for row in existing_list if row.get("invoice")}
 
@@ -119,18 +122,19 @@ def sync_overdue_follow_ups() -> List[Dict[str, Any]]:
 
     # Resolve follow-ups whose invoices have been paid in full!
     paid_map = {i["name"]: i for i in invoices if i["outstanding_amount"] <= 0}
-    for inv_name, fup in by_invoice.items():
-        if inv_name in paid_map and fup.get("status") != "Resolved":
-            erp.update_doc(
-                "Debt Follow Up",
-                fup["name"],
-                {
-                    "status": "Resolved",
-                    "outstanding_amount": 0,
-                    "overdue_days": 0,
-                    "last_ai_analysis": "Hóa đơn đã được thanh toán đầy đủ trên ERPNext. Tự động đóng hồ sơ theo dõi.",
-                },
-            )
+    if not read_only:
+        for inv_name, fup in by_invoice.items():
+            if inv_name in paid_map and fup.get("status") != "Resolved":
+                erp.update_doc(
+                    "Debt Follow Up",
+                    fup["name"],
+                    {
+                        "status": "Resolved",
+                        "outstanding_amount": 0,
+                        "overdue_days": 0,
+                        "last_ai_analysis": "Hóa đơn đã được thanh toán đầy đủ trên ERPNext. Tự động đóng hồ sơ theo dõi.",
+                    },
+                )
 
     synced: List[Dict[str, Any]] = []
     for inv in overdue_invoices:
@@ -139,7 +143,7 @@ def sync_overdue_follow_ups() -> List[Dict[str, Any]]:
         score = float(prof.get("credit_score", 70.0))
         risk_tier = prof.get("risk_tier", "B - On dinh")
         broken_promises = int(prof.get("broken_promises", 0))
-        rec_tone = recommended_tone_for_invoice(score, inv["overdue_days"], broken_promises)
+        rec_tone = recommended_tone_for_invoice(score, inv["overdue_days"], broken_promises, policy=policy)
 
         existing = by_invoice.get(inv["name"])
         analysis_summary = (
@@ -149,19 +153,29 @@ def sync_overdue_follow_ups() -> List[Dict[str, Any]]:
 
         if existing:
             cur_status = existing.get("status") or "Open"
-            # Preserve Disputed / Promised / Draft Ready / Approved / Escalated unless Resolved
-            update_payload: Dict[str, Any] = {
-                "credit_score": score,
-                "risk_tier": risk_tier,
-                "recommended_tone": rec_tone,
-                "overdue_days": inv["overdue_days"],
-                "outstanding_amount": inv["outstanding_amount"],
-                "last_ai_analysis": analysis_summary,
-            }
-            if cur_status == "Resolved":
-                update_payload["status"] = "Open"
-            erp.update_doc("Debt Follow Up", existing["name"], update_payload)
+            if not read_only:
+                update_payload: Dict[str, Any] = {
+                    "credit_score": score,
+                    "risk_tier": risk_tier,
+                    "recommended_tone": rec_tone,
+                    "overdue_days": inv["overdue_days"],
+                    "outstanding_amount": inv["outstanding_amount"],
+                    "last_ai_analysis": analysis_summary,
+                }
+                if cur_status == "Resolved":
+                    update_payload["status"] = "Open"
+                erp.update_doc("Debt Follow Up", existing["name"], update_payload)
             full_doc = erp.get_doc("Debt Follow Up", existing["name"])
+        elif read_only:
+            full_doc = {
+                "name": "",
+                "status": "Escalated" if rec_tone == "ESCALATED" else "Open",
+                "assigned_to": settings.erpnext_admin_user,
+                "promise_date": None,
+                "dispute_reason": "",
+                "last_ai_analysis": analysis_summary,
+                "reminder_events": [],
+            }
         else:
             full_doc = erp.create_doc(
                 "Debt Follow Up",
@@ -221,65 +235,101 @@ def sync_overdue_follow_ups() -> List[Dict[str, Any]]:
             }
         )
 
-    # Include resolved follow-ups at the bottom for audit visibility
+    # Include resolved / non-overdue follow-ups at the bottom for audit visibility
     for inv_name, fup in by_invoice.items():
         if inv_name not in overdue_names:
             try:
                 full_doc = erp.get_doc("Debt Follow Up", fup["name"])
                 cust = full_doc["customer"]
                 prof = profiles.get(cust, {})
+                inv_meta = inv_by_name.get(inv_name, {})
+                rec_tone = full_doc.get("recommended_tone") or "SOFT"
+                customer_email = prof.get("email", "")
                 synced.append(
                     {
                         "follow_up_name": full_doc["name"],
                         "invoice_name": inv_name,
                         "customer": cust,
-                        "customer_email": prof.get("email", "customer@example.vn"),
-                        "posting_date": "",
-                        "due_date": "",
-                        "grand_total": 0,
-                        "paid_amount": 0,
-                        "outstanding_amount": float(full_doc.get("outstanding_amount") or 0),
-                        "is_partial": False,
-                        "overdue_days": 0,
+                        "customer_email": customer_email or "Chưa cấu hình email",
+                        "posting_date": inv_meta.get("posting_date", ""),
+                        "due_date": inv_meta.get("due_date", ""),
+                        "grand_total": float(inv_meta.get("grand_total") or 0),
+                        "paid_amount": float(inv_meta.get("paid_amount") or 0),
+                        "outstanding_amount": float(inv_meta.get("outstanding_amount", full_doc.get("outstanding_amount") or 0)),
+                        "is_partial": bool(inv_meta.get("is_partial", False)),
+                        "overdue_days": int(inv_meta.get("overdue_days") or 0),
+                        "payment_schedule": inv_meta.get("payment_schedule") or [],
                         "status": full_doc.get("status") or "Resolved",
                         "assigned_to": full_doc.get("assigned_to"),
                         "promise_date": full_doc.get("promise_date"),
                         "dispute_reason": full_doc.get("dispute_reason"),
                         "credit_score": float(full_doc.get("credit_score") or prof.get("credit_score", 80)),
                         "risk_tier": full_doc.get("risk_tier") or prof.get("risk_tier", "A - Uy tin cao"),
-                        "recommended_tone": full_doc.get("recommended_tone") or "SOFT",
-                        "recommended_tone_label": TONE_META.get(full_doc.get("recommended_tone") or "SOFT", TONE_META["SOFT"])["label"],
+                        "recommended_tone": rec_tone,
+                        "recommended_tone_label": TONE_META.get(rec_tone, TONE_META["SOFT"])["label"],
                         "last_ai_analysis": full_doc.get("last_ai_analysis"),
                         "guardrail": None,
+                        "data_quality": _evaluate_data_quality(inv_meta or {"due_date": "resolved", "outstanding_amount": 0}, customer_email),
+                        "rag_citations": [],
                         "credit_profile": prof,
                         "reminder_events": full_doc.get("reminder_events") or [],
                         "erpnext_follow_up_url": f"{settings.erpnext_url}/app/debt-follow-up/{full_doc['name']}",
                         "erpnext_invoice_url": f"{settings.erpnext_url}/app/sales-invoice/{inv_name}",
                     }
                 )
-            except Exception:
+            except Exception as exc:
+                logger.warning("Failed hydrating resolved Debt Follow Up %s: %s", fup.get("name"), exc)
                 continue
 
     synced.sort(key=lambda x: (x["status"] == "Resolved", -x["overdue_days"], x["credit_score"]))
     return synced
 
 
-def _generate_with_gemini(context: Dict[str, Any]) -> Optional[Dict[str, str]]:
-    """Call Google Gemini via official google-genai Interactions API (`gemini-4-hydrogen`)."""
+def _verify_llm_output_grounding(subject: str, body: str, context: Dict[str, Any]) -> Tuple[bool, str]:
+    """
+    Post-generation Hallucination Guard:
+    Ensures LLM-generated text includes the exact ERPNext invoice code and outstanding amount.
+    """
+    combined = f"{subject}\n{body}"
+    inv_name = str(context.get("invoice_name") or "")
+    if inv_name and inv_name not in combined:
+        return False, f"Thiếu mã hóa đơn chính xác ({inv_name}) trong nội dung AI sinh ra."
+    outstanding = float(context.get("outstanding_amount") or 0)
+    if outstanding > 0:
+        amt_dot = f"{outstanding:,.0f}".replace(",", ".")
+        amt_comma = f"{outstanding:,.0f}"
+        amt_raw = str(int(round(outstanding)))
+        if amt_dot not in combined and amt_comma not in combined and amt_raw not in combined:
+            return False, f"Số dư công nợ ({amt_dot} VND) không khớp hoặc bị thiếu trong nội dung AI sinh ra."
+    return True, ""
+
+
+def _generate_with_gemini(
+    context: Dict[str, Any],
+    preferred_model: Optional[str] = None,
+) -> Tuple[Optional[Dict[str, str]], Optional[str]]:
+    """Call Google Gemini via official google-genai Interactions API with Hallucination Guard."""
     api_key = (settings.gemini_api_key or "").strip()
     if not api_key:
-        return None
+        return None, None
+    model_name = (preferred_model or settings.gemini_model or "gemini-4-hydrogen").strip()
+    bank_info = context.get("bank_info") or {}
+    bank_line = (
+        f"{bank_info.get('bank_name', 'Vietcombank')} - "
+        f"STK {bank_info.get('account_no', '0011004567890')} - "
+        f"Chủ TK: {bank_info.get('account_holder', settings.company_name)}"
+    )
     try:
         from google import genai
 
         client = genai.Client(api_key=api_key)
         system_instruction = (
-            "Bạn là AI Agent Chuyên gia Quản trị Công nợ Doanh nghiệp của VietTech Solutions Co., Ltd.\n"
+            f"Bạn là AI Agent Chuyên gia Quản trị Công nợ Doanh nghiệp của {settings.company_name}.\n"
             "QUY TẮC BẮT BUỘC:\n"
             "1. Chỉ sử dụng CHÍNH XÁC số tiền, mã hóa đơn, ngày đến hạn, số ngày quá hạn từ dữ liệu ERPNext cung cấp. TUYỆT ĐỐI KHÔNG tự bịa số liệu.\n"
             "2. Soạn email tiếng Việt chuyên nghiệp phù hợp chính xác với cấp độ ngôn ngữ (SOFT / FIRM / WARNING / ESCALATED).\n"
             "3. Nếu khách đã thanh toán một phần, phải ghi nhận rõ số tiền đã thanh toán và số dư còn lại.\n"
-            "4. Bao gồm thông tin chuyển khoản: Vietcombank - STK 0011004567890 - Chủ TK: VietTech Solutions Co., Ltd.\n"
+            f"4. Bao gồm thông tin chuyển khoản: {bank_line}.\n"
             "5. Trả về ĐÚNG định dạng JSON hợp lệ gồm 3 trường: subject, body, rationale (không thêm markdown code fence)."
         )
         prompt = (
@@ -288,7 +338,7 @@ def _generate_with_gemini(context: Dict[str, Any]) -> Optional[Dict[str, str]]:
             '{"subject": "...", "body": "...", "rationale": "Giải thích ngắn gọn lý do chọn giọng điệu và chiến lược nhắc nợ"}'
         )
         interaction = client.interactions.create(
-            model=settings.gemini_model or "gemini-4-hydrogen",
+            model=model_name,
             system_instruction=system_instruction,
             input=prompt,
             store=False,
@@ -297,15 +347,20 @@ def _generate_with_gemini(context: Dict[str, Any]) -> Optional[Dict[str, str]]:
         raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.MULTILINE).strip()
         parsed = json.loads(raw)
         if parsed.get("subject") and parsed.get("body"):
+            ok, reason = _verify_llm_output_grounding(parsed["subject"], parsed["body"], context)
+            if not ok:
+                logger.warning("Gemini output rejected by Hallucination Guard: %s", reason)
+                return None, f"Hallucination Guard chặn bản nháp Gemini: {reason}"
             return {
                 "subject": parsed["subject"],
                 "body": parsed["body"],
                 "rationale": parsed.get("rationale", "Được phân tích và soạn thảo bởi Google Gemini."),
-                "provider": f"Google Gemini ({settings.gemini_model or 'gemini-4-hydrogen'})",
-            }
+                "provider": f"Google Gemini ({model_name})",
+            }, None
+        return None, "Phản hồi JSON từ Gemini thiếu trường subject hoặc body."
     except Exception as exc:
-        print(f"[AI Agent] Gemini fallback triggered: {exc}")
-    return None
+        logger.warning("Gemini fallback triggered (%s): %s", model_name, exc)
+        return None, f"Google Gemini ({model_name}) gặp lỗi ({exc}), đã chuyển sang Vietnamese Financial NLG Fallback."
 
 
 def _generate_vietnamese_nlg_fallback(context: Dict[str, Any]) -> Dict[str, str]:
@@ -324,6 +379,8 @@ def _generate_vietnamese_nlg_fallback(context: Dict[str, Any]) -> Dict[str, str]
     on_time = context["on_time_rate"]
     broken = context["broken_promises"]
     custom_note = (context.get("custom_note") or "").strip()
+    bank_info = context.get("bank_info") or {}
+    citations = context.get("policy_citations") or []
 
     partial_line = (
         f"- Tổng giá trị hóa đơn: {grand_total}\n"
@@ -335,11 +392,15 @@ def _generate_vietnamese_nlg_fallback(context: Dict[str, Any]) -> Dict[str, str]
 
     bank_block = (
         "Thông tin tài khoản thụ hưởng:\n"
-        "- Ngân hàng: Ngân hàng TMCP Ngoại thương Việt Nam (Vietcombank)\n"
-        "- Số tài khoản: 0011004567890\n"
-        "- Chủ tài khoản: VietTech Solutions Co., Ltd\n"
+        f"- Ngân hàng: {bank_info.get('bank_name', 'Ngân hàng TMCP Ngoại thương Việt Nam (Vietcombank)')}\n"
+        f"- Số tài khoản: {bank_info.get('account_no', '0011004567890')}\n"
+        f"- Chủ tài khoản: {bank_info.get('account_holder', settings.company_name)}\n"
         f"- Nội dung chuyển khoản: TT HOA DON {inv}"
     )
+    policy_ref_block = ""
+    if citations:
+        top_cite = citations[0]
+        policy_ref_block = f"\nCăn cứ áp dụng ({top_cite['doc_id']}): {top_cite['title']}.\n"
     note_block = f"\nGhi chú bổ sung từ Phòng Kế toán: {custom_note}\n" if custom_note else ""
 
     if tone == "SOFT":
@@ -355,7 +416,7 @@ def _generate_vietnamese_nlg_fallback(context: Dict[str, Any]) -> Dict[str, str]
             f"{partial_line}\n"
             f"Chúng tôi hiểu rằng có thể bộ phận tài chính đang bận xử lý cuối kỳ hoặc lệnh chuyển khoản đã được khởi tạo. "
             f"Nếu Quý công ty đã thực hiện thanh toán, xin vui lòng bỏ qua thư này hoặc gửi giúp chúng tôi ủy nhiệm chi để đối soát ngay.\n"
-            f"{note_block}\n"
+            f"{policy_ref_block}{note_block}\n"
             f"{bank_block}\n\n"
             f"Trân trọng cảm ơn sự hợp tác của Quý công ty!\n"
             f"Phòng Kế toán & Công nợ – VietTech Solutions Co., Ltd"
@@ -376,7 +437,7 @@ def _generate_vietnamese_nlg_fallback(context: Dict[str, Any]) -> Dict[str, str]
             f"Để đảm bảo tiến độ cung cấp dịch vụ và cân đối kế hoạch tài chính giữa hai bên, kính đề nghị Quý công ty "
             f"sắp xếp thanh toán toàn bộ số dư {outstanding} trong vòng 03 ngày làm việc tới, hoặc phản hồi lịch thanh toán cụ thể "
             f"(Promise-to-Pay) để bộ phận công nợ cập nhật hồ sơ.\n"
-            f"{note_block}\n"
+            f"{policy_ref_block}{note_block}\n"
             f"{bank_block}\n\n"
             f"Trân trọng,\n"
             f"Phòng Kế toán & Công nợ – VietTech Solutions Co., Ltd"
@@ -405,7 +466,7 @@ def _generate_vietnamese_nlg_fallback(context: Dict[str, Any]) -> Dict[str, str]
             f"{outstanding} trong vòng 48 giờ kể từ thời điểm nhận thông báo này, hệ thống sẽ tự động:\n"
             f"1. Tạm khóa hạn mức tín dụng cho các đơn hàng/hạng mục mới;\n"
             f"2. Tạm ngừng dịch vụ hỗ trợ kỹ thuật định kỳ cho đến khi công nợ được tất toán.\n"
-            f"{note_block}\n"
+            f"{policy_ref_block}{note_block}\n"
             f"{bank_block}\n\n"
             f"Đề nghị Quý công ty ưu tiên xử lý khẩn trương và gửi xác nhận chuyển khoản ngay sau khi hoàn tất.\n"
             f"Phòng Quản trị Công nợ – VietTech Solutions Co., Ltd"
@@ -429,8 +490,8 @@ def _generate_vietnamese_nlg_fallback(context: Dict[str, Any]) -> Dict[str, str]
             f"các thủ tục thu hồi nợ theo quy định hợp đồng và pháp luật hiện hành (bao gồm áp dụng lãi phạt chậm thanh toán "
             f"và đình chỉ toàn bộ dịch vụ đang cung cấp).\n\n"
             f"Quý công ty vui lòng thanh toán dứt điểm số tiền {outstanding} chậm nhất trong vòng 24 giờ tới "
-            f"và gửi chứng từ chuyển khoản về email ketoan@viettech.vn.\n"
-            f"{note_block}\n"
+            f"và gửi chứng từ chuyển khoản về email {settings.smtp_from_email}.\n"
+            f"{policy_ref_block}{note_block}\n"
             f"{bank_block}\n\n"
             f"Trân trọng thông báo,\n"
             f"Ban Quản trị Rủi ro & Pháp chế – VietTech Solutions Co., Ltd"
@@ -452,12 +513,15 @@ def draft_reminder_for_invoice(
     invoice_name: str,
     tone_override: Optional[str] = None,
     custom_note: str = "",
+    bypass_guardrail: bool = False,
+    preloaded_items: Optional[List[Dict[str, Any]]] = None,
+    policy: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     # 1. Always fetch LIVE invoice, credit profile & Debt Policy from ERPNext
-    policy = get_debt_policy()
-    if not policy.get("enable_ai_draft", 1):
+    active_policy = policy if policy is not None else get_debt_policy()
+    if not active_policy.get("enable_ai_draft", 1):
         raise ValueError("Tính năng AI Soạn thư đang bị TẮT trong ERPNext Single DocType 'Debt Policy'.")
-    all_items = sync_overdue_follow_ups()
+    all_items = preloaded_items if preloaded_items is not None else sync_overdue_follow_ups()
     target = next((i for i in all_items if i["invoice_name"] == invoice_name), None)
     if not target:
         raise ValueError(f"Không tìm thấy hóa đơn quá hạn {invoice_name} (có thể đã được thanh toán đủ).")
@@ -465,9 +529,10 @@ def draft_reminder_for_invoice(
     if target["outstanding_amount"] <= 0:
         raise ValueError(f"Hóa đơn {invoice_name} đã có số dư = 0 trên ERPNext, không cần nhắc nợ.")
 
-    # Check Guardrails (Dispute or active Promise-to-Pay)
+    # Check Guardrails (Dispute, Payment Claim, or active Promise-to-Pay)
+    # tone_override MUST NOT silently bypass guardrails; explicit bypass_guardrail=True is required.
     guardrail = target.get("guardrail")
-    if guardrail and not tone_override:
+    if guardrail and not bypass_guardrail:
         return {
             "blocked": True,
             "guardrail": guardrail,
@@ -487,6 +552,7 @@ def draft_reminder_for_invoice(
         overdue_days=target["overdue_days"],
         is_partial=target["is_partial"],
     )
+    bank_info = get_company_bank_info()
     context = {
         "customer": target["customer"],
         "customer_email": target["customer_email"],
@@ -506,10 +572,13 @@ def draft_reminder_for_invoice(
         "tone_level": tone,
         "tone_description": TONE_META[tone]["description"],
         "policy_citations": citations,
+        "bank_info": bank_info,
         "custom_note": custom_note,
     }
 
-    draft = _generate_with_gemini(context) or _generate_vietnamese_nlg_fallback(context)
+    preferred_model = active_policy.get("llm_model") or settings.gemini_model
+    gemini_draft, fallback_reason = _generate_with_gemini(context, preferred_model=preferred_model)
+    draft = gemini_draft or _generate_vietnamese_nlg_fallback(context)
     if citations:
         cite_ids = ", ".join(c["doc_id"] for c in citations)
         draft["rationale"] = f"{draft['rationale']} [Căn cứ RAG: {cite_ids}]"
@@ -556,6 +625,7 @@ def draft_reminder_for_invoice(
         "body": draft["body"],
         "rationale": draft["rationale"],
         "provider": draft["provider"],
+        "fallback_reason": fallback_reason,
         "rag_citations": citations,
         "balance_at_draft": target["outstanding_amount"],
         "erpnext_follow_up_url": target["erpnext_follow_up_url"],

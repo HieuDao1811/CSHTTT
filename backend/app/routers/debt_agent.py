@@ -10,14 +10,15 @@ from ..services.ai_agent import (
 )
 from ..services.credit_scoring import compute_all_customer_credit_profiles
 from ..services.email_dispatcher import approve_and_send_reminder
+from ..services.policy_config import get_debt_policy
 
 router = APIRouter(prefix="/api/debt-agent", tags=["AI Debt Collection Agent"])
 
 
 @router.get("/follow-ups")
-def api_list_follow_ups():
+def api_list_follow_ups(sync: bool = True):
     try:
-        items = sync_overdue_follow_ups()
+        items = sync_overdue_follow_ups(read_only=not sync)
         return {
             "tones": TONE_META,
             "summary": {
@@ -47,6 +48,7 @@ def api_credit_profiles():
 def api_scan_and_draft_all():
     """Run an automated AI scan across all unguarded overdue invoices and generate drafts in ERPNext."""
     try:
+        policy = get_debt_policy()
         items = sync_overdue_follow_ups()
         drafted = []
         paused = []
@@ -62,7 +64,11 @@ def api_scan_and_draft_all():
                 continue
             # Draft only if no existing Drafted/Sent event yet for this invoice
             if not item.get("reminder_events"):
-                res = draft_reminder_for_invoice(item["invoice_name"])
+                res = draft_reminder_for_invoice(
+                    item["invoice_name"],
+                    preloaded_items=items,
+                    policy=policy,
+                )
                 drafted.append({
                     "invoice_name": item["invoice_name"],
                     "customer": item["customer"],
@@ -87,6 +93,7 @@ def api_draft_reminder(req: DraftReminderRequest):
             invoice_name=req.invoice_name,
             tone_override=req.tone_override,
             custom_note=req.custom_note,
+            bypass_guardrail=req.bypass_guardrail,
         )
     except (ERPNextError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
