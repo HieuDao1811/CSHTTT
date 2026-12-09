@@ -1,5 +1,5 @@
 """
-Automated Bank Reconciliation Service (Mid-term Module)
+Automated Bank Reconciliation Service (ERPNext Accounting Module)
 Follows 02-doctype.svg strictly:
   Bank Transaction (ERPNext) -> Auto-matching proposals -> Human confirmation
   -> Creates Payment Entry (Payment Entry Reference -> Sales/Purchase Invoice)

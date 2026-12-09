@@ -1,5 +1,5 @@
 """
-Financials Service (Mid-term Module: Invoices, AR/AP, Payment Schedules, Aging)
+Financials Service (ERPNext Core: Invoices, AR/AP, Payment Schedules, Aging)
 All numbers are computed directly from live ERPNext documents.
 """
 

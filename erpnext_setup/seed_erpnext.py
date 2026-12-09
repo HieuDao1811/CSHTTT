@@ -1,12 +1,12 @@
 """
 Idempotent ERPNext v15 Bootstrap & Demo Data Seeder
-Topic 5: Advanced Financials & Automated Debt Collection (Frappe/ERPNext + AI Agent)
+Advanced Financials & Automated Debt Collection Platform (Frappe/ERPNext + AI Agent)
 
 Configures:
 1. ERPNext Setup Wizard -> VietTech Solutions Co., Ltd (VND, Vietnam)
 2. Custom DocTypes matching 02-doctype.svg: `Reminder Event` (Child) & `Debt Follow Up`
 3. Chart of Accounts (Bank Account: Vietcombank VND), Payment Terms, Items
-4. Projects & Project Budget Allocation (Mid-term)
+4. Projects & Project Budget Allocation
 5. B2B Customers (Tier A/B/C/D + Disputed), Suppliers
 6. Historical & Overdue Sales Invoices (AR + Payment Schedule), Purchase Invoices (AP), Payment Entries
 7. Bank Transactions & Live Vietcombank CSV Statement for Bank Reconciliation demo

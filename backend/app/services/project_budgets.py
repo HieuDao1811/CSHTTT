@@ -1,5 +1,5 @@
 """
-Project Budget Allocation & Variance Service (Mid-term Module)
+Project Budget Allocation & Variance Service (ERPNext Budget Control Module)
 Reads live ERPNext Project, Cost Center, Budget (Budget Account child table),
 and actual expenses from Purchase Invoices booked to each project.
 """

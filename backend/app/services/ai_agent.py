@@ -1,5 +1,5 @@
 """
-AI Debt Collection Agent Service (Final-term Module)
+AI Debt Collection Agent Service (Core Automation Module)
 - Scans overdue Sales Invoices from ERPNext (Single Source of Truth)
 - Evaluates Customer Creditworthiness (credit_scoring.py)
 - Enforces Guardrails: Disputed invoices & active Promise-to-Pay dates pause reminders

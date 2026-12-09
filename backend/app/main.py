@@ -57,7 +57,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="ERPNext Advanced Financials & AI Debt Collection Agent",
-    description="Topic 5: Automated Bank Reconciliation, Project Budgets, AR/AP & AI Creditworthiness Debt Collection integrated with Frappe/ERPNext v15.",
+    description="Automated Bank Reconciliation, Project Budgets, AR/AP & AI Creditworthiness Debt Collection integrated with Frappe/ERPNext v15.",
     version="1.1.0",
     lifespan=lifespan,
 )

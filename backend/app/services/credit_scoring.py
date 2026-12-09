@@ -1,5 +1,5 @@
 """
-Customer Creditworthiness & Reliability Scoring Engine (Final-term Module)
+Customer Creditworthiness & Reliability Scoring Engine (Risk & Scoring Module)
 Computes an explainable 0-100 Credit Score and Risk Tier (A/B/C/D) directly from
 verified ERPNext accounting history (Sales Invoices, Payment Entries, Debt Follow Up).
 """
