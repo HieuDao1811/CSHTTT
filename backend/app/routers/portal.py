@@ -14,13 +14,14 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Literal, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from ..config import settings
 from ..erp_client import ERPNextError, erp
+from ..security import generate_portal_token, verify_portal_token
 from ..services.ai_agent import sync_overdue_follow_ups
-from ..services.financials import get_customer_emails, get_sales_invoices
+from ..services.financials import get_company_bank_info, get_customer_emails, get_sales_invoices
 
 router = APIRouter(prefix="/api/portal", tags=["Customer Self-Service Portal"])
 
@@ -32,10 +33,29 @@ class CustomerPortalResponse(BaseModel):
     transfer_ref: Optional[str] = None
     transfer_amount: Optional[float] = None
     note: str = ""
+    token: Optional[str] = None
+
+
+def _ensure_portal_access(invoice_name: str, token: Optional[str]) -> None:
+    """
+    Enforce signed HMAC token in production (`DEMO_MODE=false`).
+    When a token IS provided in demo mode, still verify it to catch tampered links.
+    """
+    if token:
+        if not verify_portal_token(invoice_name, token):
+            raise HTTPException(status_code=403, detail="Liên kết Cổng Khách hàng không hợp lệ hoặc đã hết hạn.")
+        return
+    if not settings.demo_mode:
+        raise HTTPException(
+            status_code=401,
+            detail="Vui lòng mở liên kết bảo mật (có mã xác thực) từ email nhắc nợ để truy cập hóa đơn.",
+        )
 
 
 @router.get("/customers")
 def portal_list_customers():
+    if not settings.demo_mode:
+        raise HTTPException(status_code=403, detail="Danh sách khách hàng chỉ khả dụng trong chế độ Demo.")
     try:
         invs = get_sales_invoices(include_schedule=False)
         emails = get_customer_emails()
@@ -62,52 +82,63 @@ def portal_list_customers():
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
 
+def _build_customer_portal_payload(customer_name: str, scoped_invoice: Optional[str] = None):
+    invs = [i for i in get_sales_invoices(include_schedule=True) if i["customer"] == customer_name]
+    if scoped_invoice and not settings.demo_mode:
+        invs = [i for i in invs if i["name"] == scoped_invoice]
+    fups = erp.get_all(
+        "Debt Follow Up",
+        filters={"customer": customer_name},
+        fields=["name", "invoice", "status", "promise_date", "dispute_reason"],
+    )
+    fup_map = {f["invoice"]: f for f in fups}
+    for inv in invs:
+        f = fup_map.get(inv["name"])
+        inv["follow_up"] = f
+        inv["transfer_memo"] = f"TT HOA DON {inv['name']}"
+        inv["portal_token"] = generate_portal_token(inv["name"])
+    bank = get_company_bank_info()
+    return {
+        "customer": customer_name,
+        "email": get_customer_emails().get(customer_name, ""),
+        "bank_info": {
+            "bank_name": bank["bank_name"],
+            "account_no": bank["account_no"],
+            "account_holder": bank["account_holder"],
+            "swift": bank["swift"],
+        },
+        "summary": {
+            "total_outstanding": sum(i["outstanding_amount"] for i in invs),
+            "overdue_outstanding": sum(i["outstanding_amount"] for i in invs if i["overdue_days"] > 0),
+            "paid_total": sum(i["paid_amount"] for i in invs),
+        },
+        "invoices": invs,
+    }
+
+
 @router.get("/customer/{customer_name}")
 def portal_customer_invoices(customer_name: str):
+    if not settings.demo_mode:
+        raise HTTPException(status_code=403, detail="Tra cứu tự do theo tên khách hàng đã tắt (DEMO_MODE=false).")
     try:
-        invs = [i for i in get_sales_invoices(include_schedule=True) if i["customer"] == customer_name]
-        fups = erp.get_list(
-            "Debt Follow Up",
-            filters={"customer": customer_name},
-            fields=["name", "invoice", "status", "promise_date", "dispute_reason"],
-            limit=100,
-        )
-        fup_map = {f["invoice"]: f for f in fups}
-        for inv in invs:
-            f = fup_map.get(inv["name"])
-            inv["follow_up"] = f
-            inv["transfer_memo"] = f"TT HOA DON {inv['name']}"
-        return {
-            "customer": customer_name,
-            "email": get_customer_emails().get(customer_name, ""),
-            "bank_info": {
-                "bank_name": "Vietcombank (Ngân hàng TMCP Ngoại thương Việt Nam)",
-                "account_no": "0011004567890",
-                "account_holder": settings.company_name,
-                "swift": "BFTVVNVX",
-            },
-            "summary": {
-                "total_outstanding": sum(i["outstanding_amount"] for i in invs),
-                "overdue_outstanding": sum(i["outstanding_amount"] for i in invs if i["overdue_days"] > 0),
-                "paid_total": sum(i["paid_amount"] for i in invs),
-            },
-            "invoices": invs,
-        }
+        return _build_customer_portal_payload(customer_name)
     except ERPNextError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
 
 @router.get("/invoice/{invoice_name}")
-def portal_invoice_lookup(invoice_name: str):
+def portal_invoice_lookup(invoice_name: str, token: Optional[str] = Query(default=None)):
+    _ensure_portal_access(invoice_name, token)
     try:
         inv = erp.get_doc("Sales Invoice", invoice_name)
-        return portal_customer_invoices(inv["customer"])
+        return _build_customer_portal_payload(inv["customer"], scoped_invoice=invoice_name)
     except ERPNextError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
 
 @router.post("/respond")
 def portal_customer_respond(req: CustomerPortalResponse):
+    _ensure_portal_access(req.invoice_name, req.token)
     try:
         # Ensure Debt Follow Up exists on ERPNext
         existing = erp.get_list("Debt Follow Up", filters={"invoice": req.invoice_name}, fields=["name"])

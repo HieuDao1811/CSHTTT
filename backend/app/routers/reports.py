@@ -11,8 +11,10 @@ import io
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 
+from ..security import sanitize_csv_cell
 from ..services.ai_agent import sync_overdue_follow_ups
-from ..services.financials import get_sales_invoices
+from ..services.financials import classify_aging_bucket_label, get_sales_invoices
+from ..services.policy_config import get_debt_policy
 from ..services.project_budgets import get_project_budgets
 
 router = APIRouter(prefix="/api/reports", tags=["Management Reports Export"])
@@ -23,7 +25,8 @@ def _csv_response(filename: str, headers: list[str], rows: list[list]):
     buf.write("\ufeff")  # UTF-8 BOM for Microsoft Excel Vietnamese support
     writer = csv.writer(buf)
     writer.writerow(headers)
-    writer.writerows(rows)
+    for row in rows:
+        writer.writerow([sanitize_csv_cell(cell) for cell in row])
     buf.seek(0)
     return StreamingResponse(
         iter([buf.getvalue()]),
@@ -34,11 +37,13 @@ def _csv_response(filename: str, headers: list[str], rows: list[list]):
 
 @router.get("/ar-aging.csv")
 def export_ar_aging_csv():
+    policy = get_debt_policy()
+    aging_spec = policy.get("aging_buckets")
     invoices = get_sales_invoices(include_schedule=False)
     rows = []
     for inv in invoices:
         d = inv["overdue_days"]
-        bucket = "Chưa đến hạn" if d <= 0 else "1-15 ngày" if d <= 15 else "16-30 ngày" if d <= 30 else "31-60 ngày" if d <= 60 else ">60 ngày"
+        bucket = classify_aging_bucket_label(d, aging_spec)
         rows.append([
             inv["name"],
             inv["customer"],
@@ -60,7 +65,7 @@ def export_ar_aging_csv():
 
 @router.get("/debt-collection.csv")
 def export_debt_collection_csv():
-    items = sync_overdue_follow_ups()
+    items = sync_overdue_follow_ups(read_only=True)
     rows = []
     for it in items:
         sent_cnt = sum(1 for e in (it.get("reminder_events") or []) if e.get("outcome") == "Sent")
