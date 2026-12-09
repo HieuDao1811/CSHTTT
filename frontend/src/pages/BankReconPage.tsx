@@ -159,7 +159,7 @@ export default function BankReconPage() {
       <PageHeader
         title="Tự động Đối soát Ngân hàng (Bank Reconciliation)"
         subtitle="Nhập sao kê Vietcombank vào ERPNext Bank Transaction → Tự động khớp Hóa đơn AR/AP → Kế toán xác nhận tạo Payment Entry"
-        badge="Giữa kỳ"
+        badge="Đối soát"
         actions={
           <>
             <button type="button" onClick={handleAutoReconcile} disabled={loading} className="btn-emerald text-xs">

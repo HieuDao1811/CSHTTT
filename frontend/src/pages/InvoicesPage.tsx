@@ -143,7 +143,7 @@ export default function InvoicesPage() {
       <PageHeader
         title="Hóa đơn & Quản lý Công nợ Phải thu / Phải trả (AR / AP)"
         subtitle="Quản lý Sales Invoice (kèm Payment Schedule theo kỳ), Purchase Invoice và phân bổ Payment Entry trực tiếp trên ERPNext"
-        badge="Giữa kỳ"
+        badge="AR / AP"
         actions={
           <>
             <button type="button" onClick={() => setShowNew(!showNew)} className="btn-primary">

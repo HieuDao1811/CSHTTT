@@ -99,7 +99,7 @@ export default function ProjectBudgetsPage() {
       <PageHeader
         title="Phân bổ & Kiểm soát Ngân sách Dự án (Project Budgets)"
         subtitle="Cấu hình ERPNext Project, Cost Center, Budget Account và theo dõi thực chi (Purchase Invoice) theo thời gian thực"
-        badge="Giữa kỳ"
+        badge="Ngân sách"
         actions={
           <>
             <button type="button" onClick={() => setShowAllocate(!showAllocate)} className="btn-primary">

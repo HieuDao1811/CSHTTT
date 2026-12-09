@@ -193,7 +193,7 @@ export default function DebtAgentPage() {
         })
         setNotice({
           type: 'warn',
-          text: `Đã tạm dừng nhắc nợ ${selected.invoice_name} (Khách báo chuyển tiền — chờ xác minh sao kê theo Slide 15).`,
+          text: `Đã tạm dừng nhắc nợ ${selected.invoice_name} (Khách báo chuyển tiền — chờ kế toán xác minh sao kê).`,
         })
       } else if (mode === 'dispute') {
         await api.updateGuardrail({

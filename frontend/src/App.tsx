@@ -29,25 +29,25 @@ interface NavItem {
   id: string
   label: string
   badge: string
-  group: 'overview' | 'midterm' | 'final' | 'admin'
+  group: 'overview' | 'finance' | 'automation' | 'admin'
   icon: typeof LayoutDashboard
 }
 
 const NAV_ITEMS: NavItem[] = [
   { id: 'dashboard', label: 'Tổng quan', badge: '', group: 'overview', icon: LayoutDashboard },
-  { id: 'invoices', label: 'Hóa đơn AR/AP', badge: 'Giữa kỳ', group: 'midterm', icon: FileText },
-  { id: 'bank', label: 'Đối soát Ngân hàng', badge: 'Giữa kỳ', group: 'midterm', icon: Landmark },
-  { id: 'budgets', label: 'Ngân sách Dự án', badge: 'Giữa kỳ', group: 'midterm', icon: FolderKanban },
-  { id: 'debt-agent', label: 'AI Thu hồi Công nợ', badge: 'Cuối kỳ', group: 'final', icon: Bot },
-  { id: 'portal', label: 'Cổng Khách hàng', badge: '2 chiều', group: 'final', icon: UserCheck },
-  { id: 'policy', label: 'Chính sách & Rule', badge: 'Custom', group: 'admin', icon: Sliders },
-  { id: 'system', label: 'Hệ thống & Demo', badge: '', group: 'admin', icon: Settings2 },
+  { id: 'invoices', label: 'Hóa đơn AR/AP', badge: '', group: 'finance', icon: FileText },
+  { id: 'bank', label: 'Đối soát Ngân hàng', badge: '', group: 'finance', icon: Landmark },
+  { id: 'budgets', label: 'Ngân sách Dự án', badge: '', group: 'finance', icon: FolderKanban },
+  { id: 'debt-agent', label: 'AI Thu hồi Công nợ', badge: 'AI', group: 'automation', icon: Bot },
+  { id: 'portal', label: 'Cổng Khách hàng', badge: '2 chiều', group: 'automation', icon: UserCheck },
+  { id: 'policy', label: 'Chính sách & Rule', badge: 'Rules', group: 'admin', icon: Sliders },
+  { id: 'system', label: 'Hệ thống & Vận hành', badge: '', group: 'admin', icon: Settings2 },
 ]
 
 const NAV_GROUPS: { id: NavItem['group']; label: string }[] = [
   { id: 'overview', label: 'Điều hành' },
-  { id: 'midterm', label: 'Tài chính · ERPNext' },
-  { id: 'final', label: 'AI Agent & Khách hàng' },
+  { id: 'finance', label: 'Tài chính · ERPNext' },
+  { id: 'automation', label: 'AI Agent & Khách hàng' },
   { id: 'admin', label: 'Quản trị Hệ thống' },
 ]
 
@@ -186,11 +186,11 @@ export default function App() {
                             className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                               active
                                 ? 'bg-white/20 text-white'
-                                : item.badge === 'Cuối kỳ'
+                                : item.badge === 'AI'
                                   ? 'bg-blue-500/15 text-blue-300 ring-1 ring-inset ring-blue-400/20'
                                   : item.badge === '2 chiều'
                                     ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-inset ring-emerald-400/20'
-                                    : item.badge === 'Custom'
+                                    : item.badge === 'Rules'
                                       ? 'bg-amber-500/15 text-amber-300 ring-1 ring-inset ring-amber-400/20'
                                       : 'bg-slate-800 text-slate-400'
                             }`}

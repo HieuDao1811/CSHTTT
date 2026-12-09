@@ -65,8 +65,8 @@ export default function SystemGuidePage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Kiến trúc Frappe / ERPNext & Kịch bản Demo"
-        subtitle="Nhóm thực hiện: Đào Hữu Hiếu · Bùi Văn Tân · Trương Hoài Nhân — Chủ đề 5: Tự động hóa Đối soát Tài chính & Thu hồi Công nợ"
+        title="Hệ thống, Tích hợp ERPNext & Quy trình Vận hành"
+        subtitle="Nền tảng Tự động hóa Đối soát Tài chính, Kiểm soát Ngân sách & Thu hồi Công nợ thông minh tích hợp Frappe / ERPNext v15"
         actions={
           <button type="button" onClick={load} className="btn-secondary text-xs">
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" /> Kiểm tra trạng thái
@@ -242,12 +242,12 @@ export default function SystemGuidePage() {
         )}
       </section>
 
-      {/* Demo Walkthrough Script */}
+      {/* Core Product Workflows */}
       <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
         <section className="surface-card border-t-[3px] border-t-sky-500 p-6">
           <div className="flex items-center gap-2">
             <Layers className="h-5 w-5 text-sky-600" aria-hidden="true" />
-            <h3 className="font-bold text-slate-900">Kịch bản Demo GIỮA KỲ (Mô phỏng ERPNext)</h3>
+            <h3 className="font-bold text-slate-900">Quy trình Quản trị Tài chính & Đối soát (ERPNext)</h3>
           </div>
           <ol className="mt-4 space-y-3 text-xs leading-relaxed text-slate-700">
             <li className="flex gap-3">
@@ -280,7 +280,7 @@ export default function SystemGuidePage() {
         <section className="surface-card border-t-[3px] border-t-blue-600 p-6">
           <div className="flex items-center gap-2">
             <Sparkles className="h-5 w-5 text-blue-600" aria-hidden="true" />
-            <h3 className="font-bold text-slate-900">Kịch bản Demo CUỐI KỲ (ERPNext + AI Agent)</h3>
+            <h3 className="font-bold text-slate-900">Quy trình Thu hồi Công nợ Thông minh (AI Agent)</h3>
           </div>
           <ol className="mt-4 space-y-3 text-xs leading-relaxed text-slate-700">
             <li className="flex gap-3">
