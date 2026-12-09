@@ -1,6 +1,6 @@
-# Chủ đề 5: Tự động hóa Đối soát Tài chính & Thu hồi Công nợ Doanh nghiệp (ERPNext v15 + AI Agent)
+# VietTech ERP + AI: Nền tảng Tự động hóa Đối soát Tài chính & Thu hồi Công nợ Doanh nghiệp (ERPNext v15 + AI Agent)
 
-Dự án hoàn chỉnh cho **Giữa kỳ (Nghiên cứu & Mô phỏng ERPNext)** và **Cuối kỳ (Tích hợp ERPNext + AI Agent)**, xây dựng đúng theo kiến trúc 3 lớp Frappe Framework, DocType và Bench (`01-frappe-framework.svg`, `02-doctype.svg`, `03-bench.svg`).
+Nền tảng quản trị tài chính và thu hồi công nợ tự động tích hợp **Frappe / ERPNext v15** làm nguồn dữ liệu kế toán chuẩn duy nhất (Single Source of Truth) cùng **AI Agent** đánh giá tín nhiệm, soạn thư nhắc nợ đa cấp độ và kiểm soát an toàn nhiều lớp.
 
 ---
 
@@ -32,7 +32,7 @@ Dự án hoàn chỉnh cho **Giữa kỳ (Nghiên cứu & Mô phỏng ERPNext)**
     - **Kiểm tra số dư trực tiếp (`checked_at`, `balance_at_check`)** ngay trước khi gửi SMTP: nếu khách vừa thanh toán/đối soát (`outstanding_amount == 0`), hệ thống lập tức hủy gửi (`Skipped - Paid`) và đóng hồ sơ!
     - **Chống gửi trùng (`send_key`)** theo idempotency key.
 - **Mailpit SMTP Sandbox (`http://localhost:8025`)**: Nhận và hiển thị trực quan 100% email HTML/Text nhắc nợ đã gửi để demo sống động.
-- **React Financial & AI Control Tower (`http://localhost:5173`)**: Dashboard trực quan bằng tiếng Việt với 6 phân hệ đầy đủ cho Giữa kỳ & Cuối kỳ.
+- **React Financial & AI Control Tower (`http://localhost:5173`)**: Bảng điều khiển trực quan bằng tiếng Việt tích hợp đầy đủ các phân hệ tài chính, đối soát, ngân sách, AI thu hồi công nợ, cổng khách hàng và quản trị chính sách.
 
 ---
 
@@ -91,14 +91,14 @@ d:\University\httt\
 
 ---
 
-## 4. Kịch bản Demo Giữa kỳ & Cuối kỳ
+## 4. Luồng Nghiệp vụ Chính
 
-### Phần A – Giữa kỳ (Nghiên cứu & Mô phỏng ERPNext)
+### Phân hệ Quản trị Tài chính & Đối soát (ERPNext Core)
 1. **Hóa đơn & AR/AP**: Tab *Hóa đơn AR/AP* → kiểm tra danh sách `Sales Invoice` (gồm hóa đơn chia kỳ `Payment Schedule 50/50` và hóa đơn đã thu một phần của Minh Phát) và `Purchase Invoice`. Bấm mã chứng từ để mở thẳng trên ERPNext Desk.
 2. **Tự động Đối soát Ngân hàng**: Tab *Đối soát Ngân hàng* → bấm **Nạp Sao kê Vietcombank Mẫu** → xem hệ thống khớp tự động giao dịch An Phát (95%), thu từng phần Minh Phát, chi trả NCC VietCloud, khớp Hoàng Long theo tên + số tiền và tách riêng 1 giao dịch ngoại lệ không rõ mã hóa đơn → bấm **Xác nhận Đối soát** để hạch toán `Payment Entry` & `Bank Transaction Payments` trên ERPNext.
 3. **Phân bổ Ngân sách Dự án**: Tab *Ngân sách Dự án* → xem 3 dự án có `Budget` theo tài khoản chi phí (Dự án AI Debt ở mức cảnh báo >90%). Thử bấm **Ghi nhận chi phí** hoặc **Phân bổ Ngân sách Dự án Mới**.
 
-### Phần B – Cuối kỳ (Tích hợp ERPNext + AI Agent Thu hồi Công nợ)
+### Phân hệ AI Thu hồi Công nợ & Cổng Khách hàng (ERPNext + AI Agent)
 1. **Chấm điểm Uy tín & Chọn Ngôn ngữ**: Tab *AI Thu hồi Công nợ* → đối chiếu:
    - **Cty CP Công nghệ An Phát** (Hạng A, lịch sử trả đúng hạn 100%, mới trễ 6 ngày) → AI chọn **Cấp 1 – Mềm dẻo**.
    - **Cty TNHH Logistics Minh Phát** (Hạng B, đã trả 20tr/80tr, trễ 19 ngày) → AI chọn **Cấp 2 – Chuyên nghiệp**, nhắc rõ phần đã thanh toán.

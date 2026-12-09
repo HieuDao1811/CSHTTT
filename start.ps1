@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Khoi dong toan bo du an ERPNext v15 + AI Agent Thu hoi Cong no (Chu de 5)
+  Khoi dong toan bo he thong ERPNext v15 + AI Agent Thu hoi Cong no
 #>
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
