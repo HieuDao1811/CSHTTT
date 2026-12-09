@@ -45,17 +45,35 @@ export const api = {
 
   getBankTransactions: () =>
     request<{ summary: any; transactions: import('../types').BankTransaction[] }>('/api/bank-reconciliation/transactions'),
-  loadSampleStatement: () =>
-    request<any>('/api/bank-reconciliation/load-sample', { method: 'POST' }),
-  uploadBankCsv: (file: File) => {
+  loadSampleStatement: (autoReconcile = false) =>
+    request<any>(`/api/bank-reconciliation/load-sample?auto_reconcile=${autoReconcile ? 'true' : 'false'}`, {
+      method: 'POST',
+    }),
+  uploadBankStatement: (file: File, autoReconcile = false) => {
     const fd = new FormData()
     fd.append('file', file)
-    return request<any>('/api/bank-reconciliation/upload-csv', { method: 'POST', body: fd })
+    return request<any>(
+      `/api/bank-reconciliation/upload-statement?auto_reconcile=${autoReconcile ? 'true' : 'false'}`,
+      { method: 'POST', body: fd },
+    )
+  },
+  uploadBankCsv: (file: File, autoReconcile = false) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    return request<any>(
+      `/api/bank-reconciliation/upload-statement?auto_reconcile=${autoReconcile ? 'true' : 'false'}`,
+      { method: 'POST', body: fd },
+    )
   },
   confirmReconciliation: (payload: any) =>
     request<any>('/api/bank-reconciliation/confirm', { method: 'POST', body: JSON.stringify(payload) }),
   autoReconcile: () =>
     request<any>('/api/bank-reconciliation/auto-reconcile', { method: 'POST' }),
+  sendBankWebhook: (payload: any, autoReconcile = true) =>
+    request<any>(
+      `/api/bank-reconciliation/webhook?auto_reconcile=${autoReconcile ? 'true' : 'false'}`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
   getOpenInvoicesForRecon: () =>
     request<{ ar: any[]; ap: any[] }>('/api/bank-reconciliation/open-invoices'),
 

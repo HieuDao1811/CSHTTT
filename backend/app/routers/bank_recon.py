@@ -1,11 +1,18 @@
-from fastapi import APIRouter, File, HTTPException, UploadFile
+import hmac
+from typing import Any, Dict, Optional
 
+from fastapi import APIRouter, Body, File, Header, HTTPException, Query, UploadFile
+from fastapi.responses import Response
+
+from ..config import settings
 from ..erp_client import ERPNextError
 from ..schemas import ReconcileConfirmRequest
 from ..services.bank_reconciliation import (
     auto_reconcile_by_rules,
+    build_sample_statement_xlsx,
     confirm_reconciliation,
-    import_bank_statement_csv,
+    import_bank_statement_file,
+    ingest_bank_webhook_payload,
     list_bank_transactions_with_matches,
     load_sample_bank_statement,
 )
@@ -33,20 +40,70 @@ def api_list_transactions():
 
 
 @router.post("/load-sample")
-def api_load_sample_statement():
+def api_load_sample_statement(auto_reconcile: bool = Query(default=False)):
     try:
-        return load_sample_bank_statement()
+        return load_sample_bank_statement(auto_reconcile=auto_reconcile)
     except (ERPNextError, FileNotFoundError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@router.post("/upload-statement")
 @router.post("/upload-csv")
-async def api_upload_csv(file: UploadFile = File(...)):
+async def api_upload_statement(
+    file: UploadFile = File(...),
+    auto_reconcile: bool = Query(default=False),
+):
     try:
         raw = await file.read()
-        content = raw.decode("utf-8-sig")
-        return import_bank_statement_csv(content)
+        return import_bank_statement_file(
+            filename=file.filename or "statement.csv",
+            raw_bytes=raw,
+            auto_reconcile=auto_reconcile,
+        )
     except (ERPNextError, UnicodeDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/sample-template.xlsx")
+def api_download_sample_xlsx():
+    try:
+        data = build_sample_statement_xlsx()
+        return Response(
+            content=data,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": 'attachment; filename="vietcombank_statement_sample.xlsx"'},
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/webhook")
+def api_bank_webhook(
+    payload: Dict[str, Any] = Body(...),
+    auto_reconcile: Optional[bool] = Query(default=None),
+    x_webhook_secret: Optional[str] = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    """
+    Real-time Bank Transaction Webhook (supports Standard JSON, SePay, and Casso formats).
+    If `BANK_WEBHOOK_SECRET` is set in `.env`, requires matching `X-Webhook-Secret`
+    or `Authorization: Apikey <secret>` header.
+    """
+    expected = (settings.bank_webhook_secret or "").strip()
+    if expected:
+        provided = (x_webhook_secret or "").strip()
+        if not provided and authorization:
+            parts = authorization.strip().split(" ", 1)
+            if len(parts) == 2 and parts[0].lower() in ("apikey", "bearer"):
+                provided = parts[1].strip()
+        if not provided or not hmac.compare_digest(provided, expected):
+            raise HTTPException(
+                status_code=401,
+                detail="Unauthorized Webhook: thiếu hoặc sai X-Webhook-Secret / Apikey.",
+            )
+    try:
+        return ingest_bank_webhook_payload(payload, auto_reconcile=auto_reconcile)
+    except (ERPNextError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
 

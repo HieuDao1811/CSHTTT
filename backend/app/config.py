@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     # Security & runtime controls
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080"
     api_auth_token: str = ""  # Optional Bearer/X-API-Key for admin endpoints
+    bank_webhook_secret: str = ""  # Optional X-Webhook-Secret / Apikey for bank webhooks
     portal_hmac_secret: str = "viettech-erp-portal-dev-secret-change-in-prod"
     demo_mode: bool = True  # Allows demo customer switcher in portal without signed token
 

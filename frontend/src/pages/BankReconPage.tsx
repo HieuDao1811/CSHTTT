@@ -3,9 +3,11 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   CheckCircle2,
+  Download,
   ExternalLink,
   FileSpreadsheet,
   HelpCircle,
+  Radio,
   RefreshCw,
   Sparkles,
   Upload,
@@ -27,6 +29,13 @@ export default function BankReconPage() {
   const [busyId, setBusyId] = useState<string | null>(null)
   const [notice, setNotice] = useState<NoticeState>(null)
   const [filter, setFilter] = useState<'all' | 'pending' | 'done'>('all')
+  const [autoReconcileOnImport, setAutoReconcileOnImport] = useState<boolean>(true)
+  const [showWebhookPanel, setShowWebhookPanel] = useState<boolean>(false)
+  const [whInvoice, setWhInvoice] = useState<string>('')
+  const [whRef, setWhRef] = useState<string>(() => `VCBWH${Date.now().toString().slice(-6)}`)
+  const [whAmount, setWhAmount] = useState<string>('')
+  const [whDesc, setWhDesc] = useState<string>('')
+  const [whBusy, setWhBusy] = useState<boolean>(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
   const load = async () => {
@@ -98,10 +107,13 @@ export default function BankReconPage() {
   const handleLoadSample = async () => {
     setLoading(true)
     try {
-      const res = await api.loadSampleStatement()
+      const res = await api.loadSampleStatement(autoReconcileOnImport)
+      const autoMsg = res.auto_reconcile
+        ? ` | Tự động đối soát ngay: đã hạch toán ${res.auto_reconcile.reconciled_count} GD, giữ lại ${res.auto_reconcile.held_for_review_count} GD để kế toán kiểm tra.`
+        : ''
       setNotice({
         type: 'ok',
-        text: `Đã nhập sao kê Vietcombank (${res.source_file}): tạo mới ${res.created_count} Bank Transaction trên ERPNext (bỏ qua ${res.skipped_count} giao dịch trùng mã tham chiếu).`,
+        text: `Đã nhập sao kê Vietcombank (${res.source_file}): tạo mới ${res.created_count} Bank Transaction trên ERPNext (bỏ qua ${res.skipped_count} giao dịch trùng mã tham chiếu).${autoMsg}`,
       })
       await load()
     } catch (e: any) {
@@ -112,15 +124,69 @@ export default function BankReconPage() {
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
+    e.target.value = ''
     if (!file) return
     setLoading(true)
     try {
-      const res = await api.uploadBankCsv(file)
-      setNotice({ type: 'ok', text: `Đã tải lên ${file.name}: tạo mới ${res.created_count} giao dịch trên ERPNext.` })
+      const res = await api.uploadBankStatement(file, autoReconcileOnImport)
+      const autoMsg = res.auto_reconcile
+        ? ` | Tự động đối soát ngay: đã hạch toán ${res.auto_reconcile.reconciled_count} GD, giữ lại ${res.auto_reconcile.held_for_review_count} GD chờ duyệt.`
+        : ''
+      const errMsg = res.error_count ? ` (${res.error_count} dòng lỗi)` : ''
+      setNotice({
+        type: 'ok',
+        text: `Đã tải lên ${file.name} (${String(res.file_type || '').toUpperCase()}): tạo mới ${res.created_count} giao dịch, bỏ qua ${res.skipped_count} trùng${errMsg}.${autoMsg}`,
+      })
       await load()
     } catch (err: any) {
-      setNotice({ type: 'err', text: `Lỗi tải CSV: ${err.message}` })
+      setNotice({ type: 'err', text: `Lỗi tải sao kê CSV/Excel: ${err.message}` })
       setLoading(false)
+    }
+  }
+
+  const handlePickWebhookInvoice = (invName: string) => {
+    setWhInvoice(invName)
+    const found = openInvoices.ar.find((i) => i.name === invName)
+    if (found) {
+      setWhAmount(String(Math.round(found.outstanding_amount)))
+      setWhDesc(`${found.party} TT HOA DON ${found.name} QUA WEBHOOK`)
+      setWhRef(`VCBWH${Date.now().toString().slice(-6)}`)
+    }
+  }
+
+  const handleSendWebhook = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const amt = Number(whAmount)
+    if (!whRef.trim() || !amt || amt <= 0) {
+      setNotice({ type: 'err', text: 'Vui lòng nhập Mã giao dịch và Số tiền (> 0) trước khi bắn Webhook.' })
+      return
+    }
+    setWhBusy(true)
+    try {
+      const res = await api.sendBankWebhook(
+        {
+          source: 'sepay_vcb_demo',
+          reference_number: whRef.trim(),
+          amount: amt,
+          direction: 'IN',
+          description: whDesc.trim() || `CHUYEN KHOAN ${whRef.trim()}`,
+          date: new Date().toISOString().slice(0, 10),
+        },
+        autoReconcileOnImport,
+      )
+      const autoMsg = res.auto_reconcile
+        ? ` | Tự động đối soát ngay: đã hạch toán ${res.auto_reconcile.reconciled_count} GD, giữ lại ${res.auto_reconcile.held_for_review_count} GD chờ duyệt.`
+        : ''
+      setNotice({
+        type: 'ok',
+        text: `Webhook ngân hàng (${res.source}) thành công: tạo mới ${res.created_count} Bank Transaction (bỏ qua ${res.skipped_count} trùng).${autoMsg}`,
+      })
+      setWhRef(`VCBWH${Date.now().toString().slice(-6)}`)
+      await load()
+    } catch (err: any) {
+      setNotice({ type: 'err', text: `Lỗi gửi Webhook ngân hàng: ${err.message}` })
+    } finally {
+      setWhBusy(false)
     }
   }
 
@@ -162,15 +228,43 @@ export default function BankReconPage() {
         badge="Đối soát"
         actions={
           <>
+            <label
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-xs font-medium text-emerald-800"
+              title="Khi bật, hệ thống sẽ tự động đối soát theo Reconciliation Rule ngay sau khi nạp file CSV/Excel"
+            >
+              <input
+                type="checkbox"
+                checked={autoReconcileOnImport}
+                onChange={(e) => setAutoReconcileOnImport(e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-emerald-400 text-emerald-600 focus:ring-emerald-500"
+              />
+              Tự đối soát khi nạp
+            </label>
             <button type="button" onClick={handleAutoReconcile} disabled={loading} className="btn-emerald text-xs">
               <Zap className="h-4 w-4" aria-hidden="true" /> Tự động Đối soát (Rule)
             </button>
             <button type="button" onClick={handleLoadSample} disabled={loading} className="btn-primary text-xs">
               <FileSpreadsheet className="h-4 w-4" aria-hidden="true" /> Nạp Sao kê Vietcombank Mẫu
             </button>
-            <input ref={fileRef} type="file" accept=".csv" onChange={handleUpload} className="hidden" />
-            <button type="button" onClick={() => fileRef.current?.click()} className="btn-secondary text-xs">
-              <Upload className="h-4 w-4" aria-hidden="true" /> Tải CSV
+            <input ref={fileRef} type="file" accept=".csv,.xlsx" onChange={handleUpload} className="hidden" />
+            <button type="button" onClick={() => fileRef.current?.click()} disabled={loading} className="btn-secondary text-xs">
+              <Upload className="h-4 w-4" aria-hidden="true" /> Tải CSV / Excel (.xlsx)
+            </button>
+            <a
+              href="/api/bank-reconciliation/sample-template.xlsx"
+              download="vietcombank_statement_sample.xlsx"
+              className="btn-secondary text-xs"
+              title="Tải file sao kê Excel (.xlsx) mẫu để thử nghiệm"
+            >
+              <Download className="h-4 w-4" aria-hidden="true" /> Mẫu .xlsx
+            </a>
+            <button
+              type="button"
+              onClick={() => setShowWebhookPanel((v) => !v)}
+              className="btn-secondary text-xs"
+              title="Giả lập ngân hàng bắn biến động số dư real-time vào POST /api/bank-reconciliation/webhook"
+            >
+              <Radio className="h-4 w-4 text-emerald-600" aria-hidden="true" /> Webhook NH
             </button>
             <button type="button" onClick={load} className="btn-secondary" aria-label="Làm mới giao dịch ngân hàng">
               <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
@@ -206,6 +300,83 @@ export default function BankReconPage() {
       </div>
 
       {notice && <NoticeBanner type={notice.type} text={notice.text} onClose={() => setNotice(null)} />}
+
+      {showWebhookPanel && (
+        <form onSubmit={handleSendWebhook} className="surface-card border-emerald-200 bg-emerald-50/30 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                Giả lập Webhook Biến động Số dư Ngân hàng (<code className="text-xs text-emerald-700">POST /api/bank-reconciliation/webhook</code>)
+              </h3>
+              <p className="text-xs text-slate-600">
+                Hỗ trợ JSON chuẩn, SePay và Casso. Chọn nhanh 1 hóa đơn đang nợ để điền sẵn số tiền &amp; nội dung chuyển khoản rồi bấm gửi.
+              </p>
+            </div>
+            <button type="button" onClick={() => setShowWebhookPanel(false)} className="btn-secondary text-xs">
+              Đóng
+            </button>
+          </div>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">Chọn nhanh hóa đơn AR (tùy chọn)</label>
+              <select
+                value={whInvoice}
+                onChange={(e) => handlePickWebhookInvoice(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              >
+                <option value="">-- Nhập tay hoặc chọn hóa đơn --</option>
+                {openInvoices.ar.map((inv) => (
+                  <option key={inv.name} value={inv.name}>
+                    {inv.name} · {inv.party} ({formatVND(inv.outstanding_amount)})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">Mã giao dịch (Reference)</label>
+              <input
+                type="text"
+                value={whRef}
+                onChange={(e) => setWhRef(e.target.value)}
+                placeholder="VCBWH123456"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                required
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">Số tiền vào (VND)</label>
+              <input
+                type="number"
+                min={1}
+                value={whAmount}
+                onChange={(e) => setWhAmount(e.target.value)}
+                placeholder="45000000"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                required
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">Nội dung chuyển khoản</label>
+              <input
+                type="text"
+                value={whDesc}
+                onChange={(e) => setWhDesc(e.target.value)}
+                placeholder="AN PHAT TT HOA DON ACC-SINV-..."
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                required
+              />
+            </div>
+          </div>
+          <div className="flex items-center justify-end gap-2">
+            <span className="text-xs text-slate-500">
+              {autoReconcileOnImport ? 'Đang bật: Tự đối soát ngay sau khi nhận Webhook' : 'Đang tắt: Chỉ tạo Bank Transaction'}
+            </span>
+            <button type="submit" disabled={whBusy} className="btn-emerald text-xs">
+              <Radio className="h-4 w-4" aria-hidden="true" /> {whBusy ? 'Đang gửi...' : 'Bắn Webhook Ngân hàng'}
+            </button>
+          </div>
+        </form>
+      )}
 
       {/* Filter Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2">

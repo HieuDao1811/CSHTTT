@@ -67,7 +67,7 @@ app.add_middleware(
     allow_origins=settings.cors_origin_list,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-API-Key"],
+    allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Webhook-Secret"],
 )
 
 
@@ -75,7 +75,7 @@ app.add_middleware(
 async def optional_api_auth_middleware(request: Request, call_next):
     """
     When API_AUTH_TOKEN is configured in .env, protect all admin /api/* endpoints
-    (excluding public Customer Self-Service Portal and health/docs routes).
+    (excluding public Customer Self-Service Portal, Bank Webhook which uses its own secret, and health/docs routes).
     """
     token = (settings.api_auth_token or "").strip()
     path = request.url.path
@@ -84,6 +84,7 @@ async def optional_api_auth_middleware(request: Request, call_next):
         and request.method != "OPTIONS"
         and path.startswith("/api/")
         and not path.startswith("/api/portal/")
+        and path != "/api/bank-reconciliation/webhook"
         and path != "/api/system/status"
     ):
         auth_header = request.headers.get("Authorization", "")
