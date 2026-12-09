@@ -1,10 +1,16 @@
+from concurrent.futures import ThreadPoolExecutor
+import logging
+
 from fastapi import APIRouter, HTTPException
 
 from ..erp_client import ERPNextError, erp
 from ..services.bank_reconciliation import list_bank_transactions_with_matches
 from ..services.credit_scoring import compute_all_customer_credit_profiles
 from ..services.financials import get_ar_aging, get_purchase_invoices, get_sales_invoices
+from ..services.policy_config import get_debt_policy
 from ..services.project_budgets import get_project_budgets
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/dashboard", tags=["Dashboard"])
 
@@ -12,12 +18,19 @@ router = APIRouter(prefix="/api/dashboard", tags=["Dashboard"])
 @router.get("")
 def get_dashboard_overview():
     try:
+        # Fetch base datasets once and reuse across modules (eliminates redundant ERPNext round-trips)
+        policy = get_debt_policy()
         ar_invoices = get_sales_invoices(include_schedule=False)
         ap_invoices = get_purchase_invoices()
-        aging = get_ar_aging(ar_invoices)
-        profiles = compute_all_customer_credit_profiles(ar_invoices)
-        bank_txs = list_bank_transactions_with_matches()
-        budgets = get_project_budgets()
+        aging = get_ar_aging(ar_invoices, aging_buckets_str=policy.get("aging_buckets"))
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            f_profiles = pool.submit(compute_all_customer_credit_profiles, ar_invoices, policy)
+            f_bank = pool.submit(list_bank_transactions_with_matches, ar_invoices, ap_invoices)
+            f_budgets = pool.submit(get_project_budgets, ar_invoices, ap_invoices)
+            profiles = f_profiles.result()
+            bank_txs = f_bank.result()
+            budgets = f_budgets.result()
 
         total_ar = sum(i["outstanding_amount"] for i in ar_invoices)
         overdue_ar = sum(i["outstanding_amount"] for i in ar_invoices if i["overdue_days"] > 0)
@@ -40,21 +53,25 @@ def get_dashboard_overview():
         total_ap_paid = sum(i["paid_amount"] for i in ap_invoices)
 
         try:
-            fups = erp.get_list(
+            fups = erp.get_all(
                 "Debt Follow Up",
                 fields=["name", "customer", "invoice", "status", "assigned_to", "promise_date", "dispute_reason", "outstanding_amount"],
-                limit=200,
             )
-        except Exception:
+        except Exception as exc:
+            logger.warning("Could not fetch Debt Follow Up list for dashboard: %s", exc)
             fups = []
 
         reminders_sent = 0
-        for f in fups:
-            try:
-                full = erp.get_doc("Debt Follow Up", f["name"])
-                reminders_sent += sum(1 for e in (full.get("reminder_events") or []) if e.get("outcome") == "Sent")
-            except Exception:
-                pass
+        if fups:
+            def _count_sent(fup_name: str) -> int:
+                try:
+                    full = erp.get_doc("Debt Follow Up", fup_name)
+                    return sum(1 for e in (full.get("reminder_events") or []) if e.get("outcome") == "Sent")
+                except Exception:
+                    return 0
+
+            with ThreadPoolExecutor(max_workers=min(6, len(fups))) as pool:
+                reminders_sent = sum(pool.map(_count_sent, [f["name"] for f in fups]))
 
         return {
             "kpis": {

@@ -6,69 +6,91 @@ and actual expenses from Purchase Invoices booked to each project.
 
 from __future__ import annotations
 
+import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from ..config import settings
 from ..erp_client import erp
 
+logger = logging.getLogger(__name__)
 
-def get_project_budgets() -> Dict[str, Any]:
-    projects = erp.get_list(
+
+def get_project_budgets(
+    sales_invoices: Optional[List[Dict[str, Any]]] = None,
+    purchase_invoices: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    projects = erp.get_all(
         "Project",
         fields=["name", "project_name", "status", "cost_center", "estimated_costing", "expected_start_date", "expected_end_date"],
-        limit=100,
     )
-    budgets = erp.get_list(
+    budgets = erp.get_all(
         "Budget",
         filters={"docstatus": 1, "budget_against": "Project"},
         fields=["name", "project", "fiscal_year", "action_if_annual_budget_exceeded"],
-        limit=100,
     )
-    # Fetch full budget child accounts per budget
+
+    # Fetch full budget child accounts per budget in parallel
     budget_by_project: Dict[str, Dict[str, Any]] = {}
-    for b in budgets:
-        full = erp.get_doc("Budget", b["name"])
-        proj = full.get("project")
-        if not proj:
-            continue
-        acc_map: Dict[str, float] = {}
-        for row in full.get("accounts", []):
-            acc_map[row["account"]] = acc_map.get(row["account"], 0.0) + float(row.get("budget_amount") or 0)
-        budget_by_project[proj] = {
-            "budget_name": full["name"],
-            "fiscal_year": full.get("fiscal_year"),
-            "action_if_exceeded": full.get("action_if_annual_budget_exceeded", "Warn"),
-            "accounts": acc_map,
-        }
+    if budgets:
+        def _fetch_budget(b: Dict[str, Any]):
+            try:
+                return erp.get_doc("Budget", b["name"])
+            except Exception as exc:
+                logger.warning("Failed loading Budget %s: %s", b.get("name"), exc)
+                return None
+
+        with ThreadPoolExecutor(max_workers=min(6, len(budgets))) as pool:
+            for full in pool.map(_fetch_budget, budgets):
+                if not full or not full.get("project"):
+                    continue
+                proj = full["project"]
+                acc_map: Dict[str, float] = {}
+                for row in full.get("accounts", []):
+                    acc_map[row["account"]] = acc_map.get(row["account"], 0.0) + float(row.get("budget_amount") or 0)
+                budget_by_project[proj] = {
+                    "budget_name": full["name"],
+                    "fiscal_year": full.get("fiscal_year"),
+                    "action_if_exceeded": full.get("action_if_annual_budget_exceeded", "Warn"),
+                    "accounts": acc_map,
+                }
 
     # Gather actual project expenses from submitted Purchase Invoices (items carry project & expense_account)
-    pinvs = erp.get_list(
+    pinvs = purchase_invoices if purchase_invoices is not None else erp.get_all(
         "Purchase Invoice",
         filters={"docstatus": 1},
         fields=["name", "project", "grand_total", "posting_date", "supplier"],
-        limit=200,
     )
     actual_by_project_acc: Dict[str, Dict[str, float]] = {}
     actual_total_by_project: Dict[str, float] = {}
-    for p in pinvs:
-        full_pi = erp.get_doc("Purchase Invoice", p["name"])
-        for item in full_pi.get("items", []):
-            proj = item.get("project") or full_pi.get("project")
-            if not proj:
-                continue
-            acc = item.get("expense_account") or "Other Expense"
-            amt = float(item.get("base_net_amount") or item.get("amount") or 0)
-            actual_by_project_acc.setdefault(proj, {})
-            actual_by_project_acc[proj][acc] = actual_by_project_acc[proj].get(acc, 0.0) + amt
-            actual_total_by_project[proj] = actual_total_by_project.get(proj, 0.0) + amt
+    if pinvs:
+        def _fetch_pi(p: Dict[str, Any]):
+            try:
+                return erp.get_doc("Purchase Invoice", p["name"])
+            except Exception as exc:
+                logger.warning("Failed loading Purchase Invoice %s: %s", p.get("name"), exc)
+                return None
+
+        with ThreadPoolExecutor(max_workers=min(6, len(pinvs))) as pool:
+            for full_pi in pool.map(_fetch_pi, pinvs):
+                if not full_pi:
+                    continue
+                for item in full_pi.get("items", []):
+                    proj = item.get("project") or full_pi.get("project")
+                    if not proj:
+                        continue
+                    acc = item.get("expense_account") or "Other Expense"
+                    amt = float(item.get("base_net_amount") or item.get("amount") or 0)
+                    actual_by_project_acc.setdefault(proj, {})
+                    actual_by_project_acc[proj][acc] = actual_by_project_acc[proj].get(acc, 0.0) + amt
+                    actual_total_by_project[proj] = actual_total_by_project.get(proj, 0.0) + amt
 
     # Also gather revenue per project from submitted Sales Invoices
-    sinvs = erp.get_list(
+    sinvs = sales_invoices if sales_invoices is not None else erp.get_all(
         "Sales Invoice",
         filters={"docstatus": 1},
         fields=["name", "project", "grand_total", "outstanding_amount"],
-        limit=200,
     )
     revenue_by_project: Dict[str, float] = {}
     for s in sinvs:

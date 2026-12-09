@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 import re
 import unicodedata
 from pathlib import Path
@@ -17,8 +18,10 @@ from typing import Any, Dict, List, Optional
 
 from ..config import ROOT_DIR, settings
 from ..erp_client import erp
-from .financials import get_purchase_invoices, get_sales_invoices, record_payment_entry
+from .financials import get_company_bank_info, get_purchase_invoices, get_sales_invoices, record_payment_entry
 from .policy_config import get_reconciliation_rules
+
+logger = logging.getLogger(__name__)
 
 
 def _normalize(text: str) -> str:
@@ -31,37 +34,44 @@ def _normalize(text: str) -> str:
 
 
 def _get_default_bank_account() -> str:
-    accounts = erp.get_list("Bank Account", filters={"is_company_account": 1}, fields=["name", "is_default"])
-    for a in accounts:
-        if a.get("is_default"):
-            return a["name"]
-    if accounts:
-        return accounts[0]["name"]
-    return "VCB Corporate VND - Vietcombank"
+    return get_company_bank_info()["bank_account_name"]
 
 
 def import_bank_statement_csv(csv_content: str) -> Dict[str, Any]:
     bank_account = _get_default_bank_account()
-    existing = erp.get_list("Bank Transaction", fields=["name", "reference_number"], limit=500)
+    existing = erp.get_all("Bank Transaction", fields=["name", "reference_number"])
     existing_refs = {b.get("reference_number") for b in existing if b.get("reference_number")}
 
     reader = csv.DictReader(io.StringIO(csv_content.strip()))
     created: List[str] = []
     skipped: List[str] = []
+    errors: List[str] = []
 
-    for row in reader:
+    for row_idx, row in enumerate(reader, start=2):
         ref = (row.get("reference_number") or "").strip()
         if not ref:
+            errors.append(f"Dòng {row_idx}: thiếu reference_number")
             continue
         if ref in existing_refs:
             skipped.append(ref)
             continue
-        deposit = float(row.get("deposit") or 0)
-        withdrawal = float(row.get("withdrawal") or 0)
+        try:
+            deposit = float(row.get("deposit") or 0)
+            withdrawal = float(row.get("withdrawal") or 0)
+        except ValueError:
+            errors.append(f"Dòng {row_idx} ({ref}): số tiền deposit/withdrawal không hợp lệ")
+            continue
+        if deposit < 0 or withdrawal < 0 or (deposit > 0 and withdrawal > 0) or (deposit == 0 and withdrawal == 0):
+            errors.append(f"Dòng {row_idx} ({ref}): deposit/withdrawal phải không âm và chỉ một chiều > 0")
+            continue
+        tx_date = (row.get("date") or "").strip()
+        if not tx_date:
+            errors.append(f"Dòng {row_idx} ({ref}): thiếu ngày giao dịch (date)")
+            continue
         doc = erp.create_doc(
             "Bank Transaction",
             {
-                "date": (row.get("date") or "").strip(),
+                "date": tx_date,
                 "bank_account": bank_account,
                 "company": settings.company_name,
                 "currency": (row.get("currency") or settings.default_currency).strip(),
@@ -79,8 +89,10 @@ def import_bank_statement_csv(csv_content: str) -> Dict[str, Any]:
         "bank_account": bank_account,
         "created_count": len(created),
         "skipped_count": len(skipped),
+        "error_count": len(errors),
         "created": created,
         "skipped_references": skipped,
+        "errors": errors,
     }
 
 
@@ -175,8 +187,11 @@ def _find_matching_rule(rules: List[Dict[str, Any]], direction: str, desc_raw: s
     return None
 
 
-def list_bank_transactions_with_matches() -> List[Dict[str, Any]]:
-    txs = erp.get_list(
+def list_bank_transactions_with_matches(
+    sales_invoices: Optional[List[Dict[str, Any]]] = None,
+    purchase_invoices: Optional[List[Dict[str, Any]]] = None,
+) -> List[Dict[str, Any]]:
+    txs = erp.get_all(
         "Bank Transaction",
         filters={"docstatus": 1},
         fields=[
@@ -193,10 +208,11 @@ def list_bank_transactions_with_matches() -> List[Dict[str, Any]]:
             "currency",
         ],
         order_by="date desc, creation desc",
-        limit=100,
     )
-    open_ar = [i for i in get_sales_invoices(False) if i["outstanding_amount"] > 0]
-    open_ap = [i for i in get_purchase_invoices() if i["outstanding_amount"] > 0]
+    ar_source = sales_invoices if sales_invoices is not None else get_sales_invoices(False)
+    ap_source = purchase_invoices if purchase_invoices is not None else get_purchase_invoices()
+    open_ar = [i for i in ar_source if i["outstanding_amount"] > 0]
+    open_ap = [i for i in ap_source if i["outstanding_amount"] > 0]
     rules = get_reconciliation_rules()
 
     enriched: List[Dict[str, Any]] = []
@@ -297,13 +313,14 @@ def confirm_reconciliation(
         raise ValueError(f"Giao dịch ngân hàng {bank_transaction_name} đã được đối soát hoàn toàn.")
 
     alloc = min(float(allocated_amount), unalloc)
-    # 1. Create & submit ERPNext Payment Entry linked to the Invoice
+    # 1. Create & submit ERPNext Payment Entry linked to the Invoice using the Bank Transaction's GL account
     pe_info = record_payment_entry(
         invoice_doctype=invoice_doctype,
         invoice_name=invoice_name,
         amount=alloc,
         reference_no=tx.get("reference_number") or bank_transaction_name,
         posting_date=str(tx.get("date"))[:10],
+        bank_account_name=tx.get("bank_account"),
     )
     pe_name = pe_info["payment_entry"]
 
@@ -323,22 +340,36 @@ def confirm_reconciliation(
                 ],
             },
         )
-    except Exception:
+    except Exception as first_exc:
         # Direct child table update fallback (supported on submitted Bank Transactions via allow_on_submit)
         linked_via = "direct_child_table"
-        existing_payments = tx.get("payment_entries") or []
-        existing_payments.append(
-            {
-                "payment_document": "Payment Entry",
-                "payment_entry": pe_name,
-                "allocated_amount": alloc,
-            }
-        )
-        erp.update_doc(
-            "Bank Transaction",
-            bank_transaction_name,
-            {"payment_entries": existing_payments},
-        )
+        try:
+            existing_payments = tx.get("payment_entries") or []
+            existing_payments.append(
+                {
+                    "payment_document": "Payment Entry",
+                    "payment_entry": pe_name,
+                    "allocated_amount": alloc,
+                }
+            )
+            erp.update_doc(
+                "Bank Transaction",
+                bank_transaction_name,
+                {"payment_entries": existing_payments},
+            )
+        except Exception as second_exc:
+            logger.error(
+                "Payment Entry %s was submitted, but linking Bank Transaction %s failed (%s / %s)",
+                pe_name,
+                bank_transaction_name,
+                first_exc,
+                second_exc,
+            )
+            raise ValueError(
+                f"CẢNH BÁO ĐỒNG BỘ: Payment Entry {pe_name} đã được hạch toán cho {invoice_name}, "
+                f"nhưng liên kết Bank Transaction {bank_transaction_name} thất bại ({second_exc}). "
+                f"Vui lòng KHÔNG bấm đối soát lại — hãy liên kết thủ công {pe_name} trên ERPNext Bank Clearance."
+            ) from second_exc
 
     # Refresh Bank Transaction status
     updated_tx = erp.get_doc("Bank Transaction", bank_transaction_name)
@@ -360,23 +391,47 @@ def auto_reconcile_by_rules() -> Dict[str, Any]:
     """
     Batch auto-reconcile ONLY transactions that pass an enabled ERPNext `Reconciliation Rule`
     with `auto_submit = 1`, `confidence >= min_confidence`, and `EXACT` match.
-    Discrepancies and Missing Voucher exceptions are strictly held for human review!
+    Tracks live remaining invoice balances across the batch so two transactions can never
+    double-reconcile the same invoice.
     """
     txs = list_bank_transactions_with_matches()
     reconciled = []
     held_for_review = []
+    remaining_by_invoice: Dict[str, float] = {}
+
     for tx in txs:
         if tx["unallocated_amount"] <= 0:
             continue
         bm = tx.get("best_match")
         if bm and bm.get("auto_submit_eligible"):
-            res = confirm_reconciliation(
-                bank_transaction_name=tx["name"],
-                invoice_doctype=bm["invoice_doctype"],
-                invoice_name=bm["invoice_name"],
-                allocated_amount=bm["allocated_amount"],
-            )
-            reconciled.append({**res, "rule": bm.get("matched_rule"), "confidence": bm.get("confidence")})
+            inv_key = f"{bm['invoice_doctype']}::{bm['invoice_name']}"
+            if inv_key not in remaining_by_invoice:
+                remaining_by_invoice[inv_key] = float(bm.get("outstanding_amount") or bm["allocated_amount"])
+            avail_outstanding = remaining_by_invoice[inv_key]
+            if avail_outstanding <= 0:
+                held_for_review.append({
+                    "bank_transaction": tx["name"],
+                    "reference_number": tx["reference_number"],
+                    "category": f"Giữ lại: Hóa đơn {bm['invoice_name']} vừa được đối soát hết trong cùng đợt",
+                })
+                continue
+            alloc = min(float(bm["allocated_amount"]), float(tx["unallocated_amount"]), avail_outstanding)
+            try:
+                res = confirm_reconciliation(
+                    bank_transaction_name=tx["name"],
+                    invoice_doctype=bm["invoice_doctype"],
+                    invoice_name=bm["invoice_name"],
+                    allocated_amount=alloc,
+                )
+                remaining_by_invoice[inv_key] = float(res.get("remaining_invoice_outstanding", max(0.0, avail_outstanding - alloc)))
+                reconciled.append({**res, "rule": bm.get("matched_rule"), "confidence": bm.get("confidence")})
+            except Exception as exc:
+                logger.warning("Auto-reconcile skipped for %s: %s", tx["name"], exc)
+                held_for_review.append({
+                    "bank_transaction": tx["name"],
+                    "reference_number": tx["reference_number"],
+                    "category": f"Giữ lại do lỗi đối soát: {exc}",
+                })
         else:
             held_for_review.append({
                 "bank_transaction": tx["name"],
