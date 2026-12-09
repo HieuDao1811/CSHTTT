@@ -26,13 +26,27 @@ class Settings(BaseSettings):
     smtp_port: int = 1025
     smtp_user: str = ""
     smtp_password: str = ""
+    smtp_use_tls: bool = False
     smtp_from_email: str = "ketoan@viettech.vn"
     smtp_from_name: str = "Phòng Kế toán & Công nợ - VietTech Solutions"
+
+    portal_base_url: str = "http://localhost:5173"
+    mailpit_url: str = "http://localhost:8025"
+
+    # Security & runtime controls
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080"
+    api_auth_token: str = ""  # Optional Bearer/X-API-Key for admin endpoints
+    portal_hmac_secret: str = "viettech-erp-portal-dev-secret-change-in-prod"
+    demo_mode: bool = True  # Allows demo customer switcher in portal without signed token
 
     gemini_api_key: str = ""
     gemini_model: str = "gemini-4-hydrogen"
 
     auto_scan_interval_minutes: int = 0
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 
 
 settings = Settings()
