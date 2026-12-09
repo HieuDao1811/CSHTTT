@@ -73,7 +73,7 @@
       "fieldname": "outcome",
       "fieldtype": "Select",
       "label": "Outcome",
-      "options": "Drafted\nApproved\nSent\nSkipped - Paid\nSkipped - Disputed\nSkipped - Promised\nFailed\nReplied",
+      "options": "Drafted\nApproved\nSent\nSkipped - Paid\nSkipped - Disputed\nSkipped - Promised\nSkipped - Payment Claimed\nFailed\nReplied",
       "default": "Drafted",
       "in_list_view": 1
     }

@@ -207,6 +207,20 @@ class ERPSeeder:
             schema = json.loads(path.read_text(encoding="utf-8"))
             dt_name = schema["name"]
             if self.exists("DocType", dt_name):
+                if dt_name == "Reminder Event":
+                    try:
+                        existing_dt = self.req("GET", f"/api/resource/DocType/{requests.utils.quote(dt_name, safe='')}")
+                        fields = existing_dt.get("fields") or []
+                        changed = False
+                        for f in fields:
+                            if f.get("fieldname") == "outcome" and "Skipped - Payment Claimed" not in (f.get("options") or ""):
+                                f["options"] = f"{f.get('options', '').rstrip()}\nSkipped - Payment Claimed"
+                                changed = True
+                        if changed:
+                            self.req("PUT", f"/api/resource/DocType/{requests.utils.quote(dt_name, safe='')}", json={"fields": fields})
+                            print("      Updated 'Reminder Event' outcome options with 'Skipped - Payment Claimed'.")
+                    except Exception as exc:
+                        print(f"      Reminder Event schema sync note: {exc}")
                 print(f"      DocType '{dt_name}' already exists.")
             else:
                 self.create_doc("DocType", schema)
