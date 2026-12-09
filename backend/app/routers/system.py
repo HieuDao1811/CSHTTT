@@ -11,10 +11,11 @@ router = APIRouter(prefix="/api/system", tags=["System"])
 @router.get("/status")
 def system_status():
     erp_ok = erp.ping()
+    mailpit_base = settings.mailpit_url.rstrip("/")
     mailpit_ok = False
     mailpit_count = 0
     try:
-        r = requests.get("http://localhost:8025/api/v1/messages", timeout=3)
+        r = requests.get(f"{mailpit_base}/api/v1/messages", timeout=3)
         if r.status_code == 200:
             mailpit_ok = True
             mailpit_count = r.json().get("total", 0)
@@ -33,7 +34,7 @@ def system_status():
         },
         "mailpit": {
             "connected": mailpit_ok,
-            "ui_url": "http://localhost:8025",
+            "ui_url": mailpit_base,
             "smtp": f"{settings.smtp_host}:{settings.smtp_port}",
             "messages_count": mailpit_count,
         },
@@ -43,6 +44,8 @@ def system_status():
             "active_provider": f"Google Gemini ({settings.gemini_model})" if gemini_configured else "VietTech Vietnamese Financial NLG Engine (Local Fallback)",
         },
         "auto_scan_interval_minutes": settings.auto_scan_interval_minutes,
+        "demo_mode": settings.demo_mode,
+        "api_auth_enabled": bool((settings.api_auth_token or "").strip()),
     }
 
 
@@ -54,13 +57,17 @@ def update_runtime_config(req: RuntimeConfigUpdate):
         settings.gemini_model = req.gemini_model.strip()
     if req.auto_scan_interval_minutes is not None:
         settings.auto_scan_interval_minutes = max(0, req.auto_scan_interval_minutes)
+        from ..main import configure_auto_scan_scheduler
+
+        configure_auto_scan_scheduler(settings.auto_scan_interval_minutes)
     return system_status()
 
 
 @router.get("/mailpit/messages")
 def get_mailpit_messages():
+    mailpit_base = settings.mailpit_url.rstrip("/")
     try:
-        r = requests.get("http://localhost:8025/api/v1/messages?limit=25", timeout=4)
+        r = requests.get(f"{mailpit_base}/api/v1/messages?limit=25", timeout=4)
         if r.status_code == 200:
             return r.json()
     except Exception:
