@@ -44,6 +44,13 @@ export default function BankReconPage() {
   }
 
   const handleAutoReconcile = async () => {
+    if (
+      !window.confirm(
+        'Xác nhận chạy Tự động Đối soát hàng loạt theo Reconciliation Rule (chỉ tự động hạch toán Payment Entry cho giao dịch khớp rõ 100%)?',
+      )
+    ) {
+      return
+    }
     setLoading(true)
     try {
       const res = await api.autoReconcile()

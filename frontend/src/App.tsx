@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   ArrowUpRight,
   Bot,
@@ -14,6 +14,8 @@ import {
   Terminal,
   UserCheck,
 } from 'lucide-react'
+import { api } from './api/client'
+import type { SystemStatus } from './types'
 import BankReconPage from './pages/BankReconPage'
 import CustomerPortalPage from './pages/CustomerPortalPage'
 import DashboardPage from './pages/DashboardPage'
@@ -49,19 +51,75 @@ const NAV_GROUPS: { id: NavItem['group']; label: string }[] = [
   { id: 'admin', label: 'Quản trị Hệ thống' },
 ]
 
-export default function App() {
-  const [tab, setTab] = useState<string>('dashboard')
-  const [portalInvoice, setPortalInvoice] = useState<string | null>(null)
+const VALID_TABS = new Set(NAV_ITEMS.map((n) => n.id))
 
-  // Deep-link support from Mailpit HTML reminder emails: http://localhost:5173/?portal=ACC-SINV-...
+function readInitialRoute(): { tab: string; portalInvoice: string | null; portalToken: string | null } {
+  const params = new URLSearchParams(window.location.search)
+  const inv = params.get('portal')
+  const tok = params.get('token')
+  if (inv) {
+    return { tab: 'portal', portalInvoice: inv, portalToken: tok }
+  }
+  const urlTab = params.get('tab')
+  if (urlTab && VALID_TABS.has(urlTab)) {
+    return { tab: urlTab, portalInvoice: null, portalToken: null }
+  }
+  return { tab: 'dashboard', portalInvoice: null, portalToken: null }
+}
+
+export default function App() {
+  const initial = readInitialRoute()
+  const [tab, setTabState] = useState<string>(initial.tab)
+  const [portalInvoice, setPortalInvoice] = useState<string | null>(initial.portalInvoice)
+  const [portalToken, setPortalToken] = useState<string | null>(initial.portalToken)
+  const [sysStatus, setSysStatus] = useState<SystemStatus | null>(null)
+
+  const setTab = useCallback((nextTab: string) => {
+    setTabState(nextTab)
+    const url = new URL(window.location.href)
+    url.searchParams.set('tab', nextTab)
+    if (nextTab !== 'portal') {
+      url.searchParams.delete('portal')
+      url.searchParams.delete('token')
+    }
+    window.history.pushState({ tab: nextTab }, '', url.toString())
+  }, [])
+
+  // Keep browser Back/Forward buttons synchronized with tab state
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search)
-    const inv = params.get('portal')
-    if (inv) {
-      setPortalInvoice(inv)
-      setTab('portal')
+    const onPopState = () => {
+      const route = readInitialRoute()
+      setTabState(route.tab)
+      setPortalInvoice(route.portalInvoice)
+      setPortalToken(route.portalToken)
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
+
+  // Live ERPNext connectivity status for top bar badge & ecosystem links
+  useEffect(() => {
+    let active = true
+    const poll = async () => {
+      try {
+        const st = await api.getSystemStatus()
+        if (active) setSysStatus(st)
+      } catch {
+        if (active) setSysStatus(null)
+      }
+    }
+    poll()
+    const id = window.setInterval(poll, 30000)
+    return () => {
+      active = false
+      window.clearInterval(id)
     }
   }, [])
+
+  const erpOnline = sysStatus?.erpnext?.connected === true
+  const erpUrl = sysStatus?.erpnext?.url || 'http://localhost:8080'
+  const mailpitUrl = sysStatus?.mailpit?.ui_url || 'http://localhost:8025'
+  const currency = sysStatus?.erpnext?.currency || 'VND'
 
   const currentNav = NAV_ITEMS.find((n) => n.id === tab) || NAV_ITEMS[0]
 
@@ -157,7 +215,7 @@ export default function App() {
           </div>
           <div className="mt-2.5 space-y-1.5 text-xs">
             <a
-              href="http://localhost:8080"
+              href={erpUrl}
               target="_blank"
               rel="noreferrer"
               className="flex items-center justify-between rounded-lg px-2.5 py-1.5 text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
@@ -171,7 +229,7 @@ export default function App() {
               </span>
             </a>
             <a
-              href="http://localhost:8025"
+              href={mailpitUrl}
               target="_blank"
               rel="noreferrer"
               className="flex items-center justify-between rounded-lg px-2.5 py-1.5 text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
@@ -217,9 +275,18 @@ export default function App() {
             )}
           </div>
           <div className="flex items-center gap-3 text-xs">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200/90 bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-800">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
-              ERPNext v15 · VND
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-semibold ${
+                erpOnline
+                  ? 'border-emerald-200/90 bg-emerald-50 text-emerald-800'
+                  : 'border-rose-200/90 bg-rose-50 text-rose-800'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${erpOnline ? 'bg-emerald-500' : 'bg-rose-500'}`}
+                aria-hidden="true"
+              />
+              {erpOnline ? `ERPNext v15 · ${currency}` : 'ERPNext Offline'}
             </span>
             <button
               type="button"
@@ -241,9 +308,16 @@ export default function App() {
               </div>
               <span className="text-sm font-bold text-slate-900">VietTech ERP + AI</span>
             </div>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
-              ERPNext v15
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                erpOnline ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${erpOnline ? 'bg-emerald-500' : 'bg-rose-500'}`}
+                aria-hidden="true"
+              />
+              {erpOnline ? 'ERPNext v15' : 'Offline'}
             </span>
           </div>
           <nav className="thin-scrollbar flex items-center gap-1.5 overflow-x-auto px-4 pb-2.5">
@@ -274,7 +348,7 @@ export default function App() {
           {tab === 'bank' && <BankReconPage />}
           {tab === 'budgets' && <ProjectBudgetsPage />}
           {tab === 'debt-agent' && <DebtAgentPage />}
-          {tab === 'portal' && <CustomerPortalPage initialInvoice={portalInvoice} />}
+          {tab === 'portal' && <CustomerPortalPage initialInvoice={portalInvoice} initialToken={portalToken} />}
           {tab === 'policy' && <PolicyConfigPage />}
           {tab === 'system' && <SystemGuidePage />}
         </main>

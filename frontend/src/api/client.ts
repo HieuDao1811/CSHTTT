@@ -1,9 +1,17 @@
 const BASE = ''
+const API_TOKEN = (import.meta as any).env?.VITE_API_AUTH_TOKEN || ''
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  const baseHeaders: Record<string, string> = {}
+  if (!(options?.body instanceof FormData)) {
+    baseHeaders['Content-Type'] = 'application/json'
+  }
+  if (API_TOKEN) {
+    baseHeaders['Authorization'] = `Bearer ${API_TOKEN}`
+  }
   const res = await fetch(`${BASE}${path}`, {
-    headers: options?.body instanceof FormData ? undefined : { 'Content-Type': 'application/json' },
     ...options,
+    headers: { ...baseHeaders, ...(options?.headers as Record<string, string> | undefined) },
   })
   if (!res.ok) {
     const raw = await res.text()
@@ -60,7 +68,10 @@ export const api = {
 
   portalCustomers: () => request<{ customers: any[] }>('/api/portal/customers'),
   portalCustomer: (customer: string) => request<any>(`/api/portal/customer/${encodeURIComponent(customer)}`),
-  portalInvoice: (invoice: string) => request<any>(`/api/portal/invoice/${encodeURIComponent(invoice)}`),
+  portalInvoice: (invoice: string, token?: string | null) =>
+    request<any>(
+      `/api/portal/invoice/${encodeURIComponent(invoice)}${token ? `?token=${encodeURIComponent(token)}` : ''}`,
+    ),
   portalRespond: (payload: any) =>
     request<any>('/api/portal/respond', { method: 'POST', body: JSON.stringify(payload) }),
 
@@ -77,7 +88,12 @@ export const api = {
     request<{ profiles: import('../types').CreditProfile[] }>('/api/debt-agent/credit-profiles'),
   scanAndDraftAll: () =>
     request<any>('/api/debt-agent/scan-and-draft-all', { method: 'POST' }),
-  draftReminder: (payload: { invoice_name: string; tone_override?: string; custom_note?: string }) =>
+  draftReminder: (payload: {
+    invoice_name: string
+    tone_override?: string
+    custom_note?: string
+    bypass_guardrail?: boolean
+  }) =>
     request<any>('/api/debt-agent/draft', { method: 'POST', body: JSON.stringify(payload) }),
   updateGuardrail: (payload: any) =>
     request<any>('/api/debt-agent/guardrail', { method: 'POST', body: JSON.stringify(payload) }),

@@ -14,7 +14,13 @@ import { api } from '../api/client'
 import { LoadingState, NoticeBanner } from '../components/UiPrimitives'
 import { formatVND } from '../utils/format'
 
-export default function CustomerPortalPage({ initialInvoice }: { initialInvoice?: string | null }) {
+export default function CustomerPortalPage({
+  initialInvoice,
+  initialToken,
+}: {
+  initialInvoice?: string | null
+  initialToken?: string | null
+}) {
   const [customers, setCustomers] = useState<any[]>([])
   const [selectedCustomer, setSelectedCustomer] = useState<string>('')
   const [portalData, setPortalData] = useState<any>(null)
@@ -32,22 +38,33 @@ export default function CustomerPortalPage({ initialInvoice }: { initialInvoice?
   const loadCustomers = async () => {
     setLoading(true)
     try {
-      const res = await api.portalCustomers()
-      setCustomers(res.customers || [])
       if (initialInvoice) {
-        const invData = await api.portalInvoice(initialInvoice)
+        const invData = await api.portalInvoice(initialInvoice, initialToken)
         setPortalData(invData)
         setSelectedCustomer(invData.customer)
         setActiveInv(initialInvoice)
-      } else if (res.customers?.length) {
-        const first = res.customers[0].customer
-        setSelectedCustomer(first)
-        const data = await api.portalCustomer(first)
-        setPortalData(data)
-        const firstOpen = data.invoices?.find((i: any) => i.outstanding_amount > 0)
-        if (firstOpen) {
-          setActiveInv(firstOpen.name)
-          setTransferAmount(String(firstOpen.outstanding_amount))
+        const matched = invData.invoices?.find((i: any) => i.name === initialInvoice)
+        if (matched) setTransferAmount(String(matched.outstanding_amount))
+        try {
+          const res = await api.portalCustomers()
+          setCustomers(res.customers || [])
+        } catch {
+          // Demo switcher disabled when DEMO_MODE=false; signed invoice link still works cleanly
+          setCustomers([])
+        }
+      } else {
+        const res = await api.portalCustomers()
+        setCustomers(res.customers || [])
+        if (res.customers?.length) {
+          const first = res.customers[0].customer
+          setSelectedCustomer(first)
+          const data = await api.portalCustomer(first)
+          setPortalData(data)
+          const firstOpen = data.invoices?.find((i: any) => i.outstanding_amount > 0)
+          if (firstOpen) {
+            setActiveInv(firstOpen.name)
+            setTransferAmount(String(firstOpen.outstanding_amount))
+          }
         }
       }
     } catch (e: any) {
@@ -59,7 +76,7 @@ export default function CustomerPortalPage({ initialInvoice }: { initialInvoice?
 
   useEffect(() => {
     loadCustomers()
-  }, [initialInvoice])
+  }, [initialInvoice, initialToken])
 
   const handleSelectCustomer = async (cname: string) => {
     setSelectedCustomer(cname)
@@ -84,6 +101,8 @@ export default function CustomerPortalPage({ initialInvoice }: { initialInvoice?
     setSubmitting(true)
     setNotice(null)
     try {
+      const currentInvObj = portalData?.invoices?.find((i: any) => i.name === activeInv)
+      const tokenToSend = (activeInv === initialInvoice ? initialToken : null) || currentInvObj?.portal_token
       const res = await api.portalRespond({
         invoice_name: activeInv,
         action,
@@ -91,10 +110,13 @@ export default function CustomerPortalPage({ initialInvoice }: { initialInvoice?
         transfer_ref: action === 'claim_payment' ? transferRef : undefined,
         transfer_amount: action === 'claim_payment' && transferAmount ? Number(transferAmount) : undefined,
         note,
+        token: tokenToSend || undefined,
       })
       setNotice({ type: 'ok', text: res.message })
       setNote('')
-      if (selectedCustomer) {
+      if (initialInvoice && customers.length === 0) {
+        setPortalData(await api.portalInvoice(initialInvoice, initialToken))
+      } else if (selectedCustomer) {
         setPortalData(await api.portalCustomer(selectedCustomer))
       }
     } catch (err: any) {
@@ -133,22 +155,24 @@ export default function CustomerPortalPage({ initialInvoice }: { initialInvoice?
               Vòng lặp 2 chiều trực tiếp với ERPNext: Khách hàng mở liên kết từ email → Hẹn ngày trả / Báo đã chuyển khoản / Gửi khiếu nại → Tự động đồng bộ <code className="rounded bg-white/15 px-1.5 py-0.5 font-mono text-xs">Debt Follow Up</code> & kích hoạt Guardrail AI.
             </p>
           </div>
-          <div className="w-full min-w-[270px] sm:w-auto">
-            <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-sky-200">
-              Đóng vai Khách hàng (Demo Switcher)
-            </label>
-            <select
-              value={selectedCustomer}
-              onChange={(e) => handleSelectCustomer(e.target.value)}
-              className="w-full cursor-pointer rounded-xl border border-white/25 bg-white/10 px-3.5 py-2.5 text-sm font-semibold text-white backdrop-blur-md transition hover:bg-white/15 focus:outline-none focus:ring-2 focus:ring-white/60"
-            >
-              {customers.map((c) => (
-                <option key={c.customer} value={c.customer} className="text-slate-900">
-                  {c.customer} ({c.open_invoices} HĐ mở)
-                </option>
-              ))}
-            </select>
-          </div>
+          {customers.length > 0 && (
+            <div className="w-full min-w-[270px] sm:w-auto">
+              <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-sky-200">
+                Đóng vai Khách hàng (Demo Switcher)
+              </label>
+              <select
+                value={selectedCustomer}
+                onChange={(e) => handleSelectCustomer(e.target.value)}
+                className="w-full cursor-pointer rounded-xl border border-white/25 bg-white/10 px-3.5 py-2.5 text-sm font-semibold text-white backdrop-blur-md transition hover:bg-white/15 focus:outline-none focus:ring-2 focus:ring-white/60"
+              >
+                {customers.map((c) => (
+                  <option key={c.customer} value={c.customer} className="text-slate-900">
+                    {c.customer} ({c.open_invoices} HĐ mở)
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
       </div>
 

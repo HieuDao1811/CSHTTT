@@ -125,6 +125,9 @@ export default function DebtAgentPage() {
   const selected = items.find((i) => i.invoice_name === selectedId) || null
 
   const handleScanAll = async () => {
+    if (!window.confirm('Xác nhận quét tất cả hóa đơn quá hạn hợp lệ và tự động tạo bản nháp nhắc nợ trên ERPNext?')) {
+      return
+    }
     setScanning(true)
     setNotice(null)
     try {
@@ -159,8 +162,10 @@ export default function DebtAgentPage() {
         setRationale(res.rationale)
         setProvider(res.provider)
         setNotice({
-          type: 'ok',
-          text: `AI (${res.provider}) đã soạn thư cấp độ ${res.tone_level} và lưu bản nháp vào ERPNext ${res.follow_up_name}!`,
+          type: res.fallback_reason ? 'warn' : 'ok',
+          text: res.fallback_reason
+            ? `${res.fallback_reason} Đã tạo bản nháp cấp độ ${res.tone_level} vào ERPNext ${res.follow_up_name}.`
+            : `AI (${res.provider}) đã soạn thư cấp độ ${res.tone_level} và lưu bản nháp vào ERPNext ${res.follow_up_name}!`,
         })
         await load(true)
       }

@@ -20,6 +20,7 @@ export default function SystemGuidePage() {
   const [messages, setMessages] = useState<any[]>([])
   const [geminiKey, setGeminiKey] = useState('')
   const [geminiModel, setGeminiModel] = useState('gemini-4-hydrogen')
+  const [autoScanInterval, setAutoScanInterval] = useState('0')
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
   const [loading, setLoading] = useState(false)
 
@@ -29,6 +30,7 @@ export default function SystemGuidePage() {
       const [st, mp] = await Promise.all([api.getSystemStatus(), api.getMailpitMessages()])
       setStatus(st)
       setGeminiModel(st.ai_engine.gemini_model)
+      setAutoScanInterval(String(st.auto_scan_interval_minutes ?? 0))
       setMessages(mp.messages || [])
     } catch (e: any) {
       setNotice({ type: 'err', text: `Lỗi kiểm tra hệ thống: ${e.message}` })
@@ -45,11 +47,15 @@ export default function SystemGuidePage() {
     e.preventDefault()
     try {
       const updated = await api.updateSystemConfig({
-        gemini_api_key: geminiKey,
+        gemini_api_key: geminiKey || undefined,
         gemini_model: geminiModel,
+        auto_scan_interval_minutes: Number(autoScanInterval) || 0,
       })
       setStatus(updated)
-      setNotice({ type: 'ok', text: `Đã cập nhật AI Engine: ${updated.ai_engine.active_provider}` })
+      setNotice({
+        type: 'ok',
+        text: `Đã cập nhật AI Engine: ${updated.ai_engine.active_provider} · Auto-scan: ${updated.auto_scan_interval_minutes} phút`,
+      })
       setGeminiKey('')
     } catch (err: any) {
       setNotice({ type: 'err', text: `Lỗi cấu hình: ${err.message}` })
@@ -120,12 +126,12 @@ export default function SystemGuidePage() {
           </div>
           <div className="mt-1 font-mono text-xs text-slate-500">SMTP: {status?.mailpit.smtp || 'localhost:1025'}</div>
           <a
-            href="http://localhost:8025"
+            href={status?.mailpit.ui_url || 'http://localhost:8025'}
             target="_blank"
             rel="noreferrer"
             className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-sky-700 hover:underline"
           >
-            Mở Hộp thư Mailpit (localhost:8025) <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            Mở Hộp thư Mailpit ({status?.mailpit.ui_url || 'localhost:8025'}) <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
           </a>
         </div>
 
@@ -164,18 +170,29 @@ export default function SystemGuidePage() {
             </p>
           </div>
         </div>
-        <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+        <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-4">
           <input
             type="password"
             value={geminiKey}
             onChange={(e) => setGeminiKey(e.target.value)}
-            placeholder="Nhập GEMINI_API_KEY (để trống nếu dùng Fallback)"
+            placeholder="Nhập GEMINI_API_KEY (để trống nếu giữ nguyên)"
             className="input-base"
           />
           <input
             type="text"
             value={geminiModel}
             onChange={(e) => setGeminiModel(e.target.value)}
+            placeholder="Model Gemini"
+            className="input-base font-mono"
+          />
+          <input
+            type="number"
+            min={0}
+            max={1440}
+            value={autoScanInterval}
+            onChange={(e) => setAutoScanInterval(e.target.value)}
+            placeholder="Quét tự động (phút, 0=tắt)"
+            title="Chu kỳ tự động quét hóa đơn quá hạn (phút). Nhập 0 để tắt."
             className="input-base font-mono"
           />
           <button type="submit" className="btn-primary">
