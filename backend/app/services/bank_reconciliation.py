@@ -27,6 +27,9 @@ from .policy_config import get_reconciliation_rules
 
 logger = logging.getLogger(__name__)
 
+MAX_STATEMENT_FILE_BYTES = 10 * 1024 * 1024  # 10 MB upload guard against OOM / zip bombs
+MAX_XLSX_HEADER_SCAN_ROWS = 25
+
 _HEADER_ALIASES: Dict[str, str] = {
     "date": "date",
     "tx_date": "date",
@@ -101,14 +104,20 @@ def _coerce_amount(val: Any) -> float:
         return 0.0
     if isinstance(val, (int, float)):
         return float(val)
-    cleaned = str(val).strip().replace(" ", "")
+    cleaned = str(val).strip()
     if not cleaned:
         return 0.0
-    # Strip thousand separators like "45,000,000" or "45.000.000"
+    # Strip trailing/leading currency labels (e.g. "45.000.000 VND", "45,000,000 đ")
+    cleaned = re.sub(r"(?i)\b(?:VND|VNĐ|USD)\b|[₫đ]", "", cleaned).replace(" ", "")
+    if not cleaned:
+        return 0.0
+    # Strip thousand separators: "45,000,000.50", "45.000.000", or VN/EU "45.000.000,50"
     if re.match(r"^-?\d{1,3}(,\d{3})+(\.\d+)?$", cleaned):
         cleaned = cleaned.replace(",", "")
-    elif re.match(r"^-?\d{1,3}(\.\d{3})+$", cleaned):
-        cleaned = cleaned.replace(".", "")
+    elif re.match(r"^-?\d{1,3}(\.\d{3})+(,\d+)?$", cleaned):
+        cleaned = cleaned.replace(".", "").replace(",", ".")
+    elif re.match(r"^-?\d+,\d{1,2}$", cleaned):
+        cleaned = cleaned.replace(",", ".")
     return float(cleaned)
 
 
@@ -117,9 +126,17 @@ def _get_default_bank_account() -> str:
 
 
 def parse_bank_statement_xlsx(file_bytes: bytes) -> List[Dict[str, Any]]:
-    """Parse an Excel (.xlsx) bank statement into canonical row dicts."""
+    """
+    Parse an Excel (.xlsx) bank statement into canonical row dicts.
+    Automatically scans up to the first 25 rows to locate the real header row
+    (handling Vietnamese bank exports that place account metadata rows above the table).
+    """
     if not file_bytes:
         raise ValueError("File Excel (.xlsx) trống.")
+    if len(file_bytes) > MAX_STATEMENT_FILE_BYTES:
+        raise ValueError(
+            f"File sao kê quá lớn ({len(file_bytes) / (1024 * 1024):.1f} MB). Giới hạn tối đa là {MAX_STATEMENT_FILE_BYTES // (1024 * 1024)} MB."
+        )
     try:
         wb = load_workbook(io.BytesIO(file_bytes), read_only=True, data_only=True)
     except (InvalidFileException, Exception) as exc:
@@ -130,14 +147,23 @@ def parse_bank_statement_xlsx(file_bytes: bytes) -> List[Dict[str, Any]]:
         if ws is None:
             raise ValueError("File Excel không có sheet dữ liệu nào.")
         rows_iter = ws.iter_rows(values_only=True)
-        header_row = next(rows_iter, None)
-        if not header_row:
-            raise ValueError("File Excel không có dòng tiêu đề (header).")
 
-        headers = [_normalize_header(h) for h in header_row]
-        if "reference_number" not in headers or "date" not in headers:
+        headers: Optional[List[str]] = None
+        seen_any_row = False
+        for scan_idx, candidate_row in enumerate(rows_iter):
+            seen_any_row = True
+            norm_headers = [_normalize_header(h) for h in (candidate_row or [])]
+            if "reference_number" in norm_headers and "date" in norm_headers:
+                headers = norm_headers
+                break
+            if scan_idx + 1 >= MAX_XLSX_HEADER_SCAN_ROWS:
+                break
+
+        if not seen_any_row:
+            raise ValueError("File Excel không có dòng tiêu đề (header).")
+        if headers is None:
             raise ValueError(
-                "Thiếu cột bắt buộc trong file Excel: cần có ít nhất 'date' (Ngày) và 'reference_number' (Mã giao dịch)."
+                "Thiếu cột bắt buộc trong file Excel: cần có ít nhất 'date' (Ngày) và 'reference_number' (Mã giao dịch) trong 25 dòng đầu."
             )
 
         parsed_rows: List[Dict[str, Any]] = []
@@ -220,7 +246,15 @@ def _import_bank_statement_rows(
         "errors": errors,
     }
     if auto_reconcile:
-        result["auto_reconcile"] = auto_reconcile_by_rules()
+        if created:
+            result["auto_reconcile"] = auto_reconcile_by_rules(only_tx_names=set(created))
+        else:
+            result["auto_reconcile"] = {
+                "reconciled_count": 0,
+                "held_for_review_count": 0,
+                "reconciled": [],
+                "held_for_review": [],
+            }
     return result
 
 
@@ -241,6 +275,10 @@ def import_bank_statement_file(
     auto_reconcile: bool = False,
 ) -> Dict[str, Any]:
     """Unified importer supporting both .csv and .xlsx bank statements."""
+    if len(raw_bytes) > MAX_STATEMENT_FILE_BYTES:
+        raise ValueError(
+            f"File sao kê quá lớn ({len(raw_bytes) / (1024 * 1024):.1f} MB). Giới hạn tối đa là {MAX_STATEMENT_FILE_BYTES // (1024 * 1024)} MB."
+        )
     lower_name = (filename or "").strip().lower()
     if lower_name.endswith(".xlsx"):
         res = import_bank_statement_xlsx(raw_bytes, auto_reconcile=auto_reconcile)
@@ -671,12 +709,13 @@ def confirm_reconciliation(
     }
 
 
-def auto_reconcile_by_rules() -> Dict[str, Any]:
+def auto_reconcile_by_rules(only_tx_names: Optional[set[str]] = None) -> Dict[str, Any]:
     """
     Batch auto-reconcile ONLY transactions that pass an enabled ERPNext `Reconciliation Rule`
     with `auto_submit = 1`, `confidence >= min_confidence`, and `EXACT` match.
     Tracks live remaining invoice balances across the batch so two transactions can never
-    double-reconcile the same invoice.
+    double-reconcile the same invoice. When `only_tx_names` is provided (e.g. upload/webhook),
+    only those newly ingested Bank Transactions are evaluated.
     """
     txs = list_bank_transactions_with_matches()
     reconciled = []
@@ -684,6 +723,8 @@ def auto_reconcile_by_rules() -> Dict[str, Any]:
     remaining_by_invoice: Dict[str, float] = {}
 
     for tx in txs:
+        if only_tx_names is not None and tx["name"] not in only_tx_names:
+            continue
         if tx["unallocated_amount"] <= 0:
             continue
         bm = tx.get("best_match")

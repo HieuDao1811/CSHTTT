@@ -8,6 +8,7 @@ from ..config import settings
 from ..erp_client import ERPNextError
 from ..schemas import ReconcileConfirmRequest
 from ..services.bank_reconciliation import (
+    MAX_STATEMENT_FILE_BYTES,
     auto_reconcile_by_rules,
     build_sample_statement_xlsx,
     confirm_reconciliation,
@@ -54,12 +55,19 @@ async def api_upload_statement(
     auto_reconcile: bool = Query(default=False),
 ):
     try:
-        raw = await file.read()
+        raw = await file.read(MAX_STATEMENT_FILE_BYTES + 1)
+        if len(raw) > MAX_STATEMENT_FILE_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"File sao kê vượt quá giới hạn tối đa {MAX_STATEMENT_FILE_BYTES // (1024 * 1024)} MB.",
+            )
         return import_bank_statement_file(
             filename=file.filename or "statement.csv",
             raw_bytes=raw,
             auto_reconcile=auto_reconcile,
         )
+    except HTTPException:
+        raise
     except (ERPNextError, UnicodeDecodeError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -90,6 +98,11 @@ def api_bank_webhook(
     or `Authorization: Apikey <secret>` header.
     """
     expected = (settings.bank_webhook_secret or "").strip()
+    if not expected and (not settings.demo_mode or bool((settings.api_auth_token or "").strip())):
+        raise HTTPException(
+            status_code=401,
+            detail="Webhook bị khóa bảo mật: cần cấu hình BANK_WEBHOOK_SECRET trong .env khi tắt DEMO_MODE hoặc bật API_AUTH_TOKEN.",
+        )
     if expected:
         provided = (x_webhook_secret or "").strip()
         if not provided and authorization:
