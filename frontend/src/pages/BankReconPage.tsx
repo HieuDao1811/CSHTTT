@@ -35,6 +35,7 @@ export default function BankReconPage() {
   const [whRef, setWhRef] = useState<string>(() => `VCBWH${Date.now().toString().slice(-6)}`)
   const [whAmount, setWhAmount] = useState<string>('')
   const [whDesc, setWhDesc] = useState<string>('')
+  const [whSecret, setWhSecret] = useState<string>('')
   const [whBusy, setWhBusy] = useState<boolean>(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
@@ -173,6 +174,7 @@ export default function BankReconPage() {
           date: new Date().toISOString().slice(0, 10),
         },
         autoReconcileOnImport,
+        whSecret,
       )
       const autoMsg = res.auto_reconcile
         ? ` | Tự động đối soát ngay: đã hạch toán ${res.auto_reconcile.reconciled_count} GD, giữ lại ${res.auto_reconcile.held_for_review_count} GD chờ duyệt.`
@@ -367,10 +369,19 @@ export default function BankReconPage() {
               />
             </div>
           </div>
-          <div className="flex items-center justify-end gap-2">
-            <span className="text-xs text-slate-500">
-              {autoReconcileOnImport ? 'Đang bật: Tự đối soát ngay sau khi nhận Webhook' : 'Đang tắt: Chỉ tạo Bank Transaction'}
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <input
+                type="password"
+                value={whSecret}
+                onChange={(e) => setWhSecret(e.target.value)}
+                placeholder="X-Webhook-Secret (nếu có đặt trong .env)"
+                className="w-64 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              />
+              <span className="text-xs text-slate-500">
+                {autoReconcileOnImport ? 'Đang bật: Tự đối soát ngay sau khi nhận Webhook' : 'Đang tắt: Chỉ tạo Bank Transaction'}
+              </span>
+            </div>
             <button type="submit" disabled={whBusy} className="btn-emerald text-xs">
               <Radio className="h-4 w-4" aria-hidden="true" /> {whBusy ? 'Đang gửi...' : 'Bắn Webhook Ngân hàng'}
             </button>

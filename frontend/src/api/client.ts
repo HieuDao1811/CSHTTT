@@ -69,10 +69,14 @@ export const api = {
     request<any>('/api/bank-reconciliation/confirm', { method: 'POST', body: JSON.stringify(payload) }),
   autoReconcile: () =>
     request<any>('/api/bank-reconciliation/auto-reconcile', { method: 'POST' }),
-  sendBankWebhook: (payload: any, autoReconcile = true) =>
+  sendBankWebhook: (payload: any, autoReconcile = true, webhookSecret?: string) =>
     request<any>(
       `/api/bank-reconciliation/webhook?auto_reconcile=${autoReconcile ? 'true' : 'false'}`,
-      { method: 'POST', body: JSON.stringify(payload) },
+      {
+        method: 'POST',
+        headers: webhookSecret?.trim() ? { 'X-Webhook-Secret': webhookSecret.trim() } : undefined,
+        body: JSON.stringify(payload),
+      },
     ),
   getOpenInvoicesForRecon: () =>
     request<{ ar: any[]; ap: any[] }>('/api/bank-reconciliation/open-invoices'),
