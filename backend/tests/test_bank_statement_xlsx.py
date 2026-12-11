@@ -135,3 +135,80 @@ def test_upload_statement_api_and_sample_template_endpoint():
     assert body["auto_reconcile"]["reconciled_count"] == 1
     mock_import.assert_called_once()
     assert mock_import.call_args.kwargs["auto_reconcile"] is True
+
+
+def test_parse_xlsx_auto_detects_header_after_bank_banner_rows_and_vn_amounts():
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["NGAN HANG TMCP NGOAI THUONG VIET NAM - VIETCOMBANK"])
+    ws.append(["SAO KE TAI KHOAN DOANH NGHIEP"])
+    ws.append(["So tai khoan:", "0011004567890"])
+    ws.append([None, None])
+    ws.append(["Ngày GD", "Số tham chiếu", "Diễn giải", "Phát sinh có", "Phát sinh nợ", "Loại tiền"])
+    ws.append(["09/12/2026", "VCB-BANNER-001", "AN PHAT TT ACC-SINV-2026-00004", "45.000.000,50 VND", "", "VND"])
+    ws.append(["10/12/2026", "VCB-BANNER-002", "VIETCLOUD ACC-PINV-2026-00001", "", "28.000.000 đ", "VND"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    wb.close()
+
+    parsed = bank_reconciliation.parse_bank_statement_xlsx(buf.getvalue())
+    assert len(parsed) == 2
+    assert parsed[0]["reference_number"] == "VCB-BANNER-001"
+    assert bank_reconciliation._coerce_amount(parsed[0]["deposit"]) == 45_000_000.5
+    assert bank_reconciliation._coerce_amount(parsed[1]["withdrawal"]) == 28_000_000.0
+
+
+def test_upload_statement_rejects_oversized_file():
+    client = TestClient(app)
+    oversized = b"x" * (bank_reconciliation.MAX_STATEMENT_FILE_BYTES + 10)
+    res = client.post(
+        "/api/bank-reconciliation/upload-statement",
+        files={"file": ("huge.csv", oversized, "text/csv")},
+    )
+    assert res.status_code == 413
+
+
+def test_scoped_auto_reconcile_only_processes_newly_imported_txs():
+    txs = [
+        {
+            "name": "BT-OLD",
+            "reference_number": "OLD-1",
+            "unallocated_amount": 10_000_000,
+            "best_match": {
+                "auto_submit_eligible": True,
+                "invoice_doctype": "Sales Invoice",
+                "invoice_name": "INV-OLD",
+                "outstanding_amount": 10_000_000,
+                "allocated_amount": 10_000_000,
+                "matched_rule": "VCB-Exact-AR-Invoice",
+                "confidence": 95,
+            },
+        },
+        {
+            "name": "BT-NEW",
+            "reference_number": "NEW-1",
+            "unallocated_amount": 45_000_000,
+            "best_match": {
+                "auto_submit_eligible": True,
+                "invoice_doctype": "Sales Invoice",
+                "invoice_name": "INV-NEW",
+                "outstanding_amount": 45_000_000,
+                "allocated_amount": 45_000_000,
+                "matched_rule": "VCB-Exact-AR-Invoice",
+                "confidence": 95,
+            },
+        },
+    ]
+    with (
+        patch.object(bank_reconciliation, "list_bank_transactions_with_matches", return_value=txs),
+        patch.object(
+            bank_reconciliation,
+            "confirm_reconciliation",
+            return_value={"bank_transaction": "BT-NEW", "payment_entry": "PE-NEW", "remaining_invoice_outstanding": 0.0},
+        ) as mock_confirm,
+    ):
+        res = bank_reconciliation.auto_reconcile_by_rules(only_tx_names={"BT-NEW"})
+
+    assert res["reconciled_count"] == 1
+    assert mock_confirm.call_count == 1
+    assert mock_confirm.call_args.kwargs["bank_transaction_name"] == "BT-NEW"

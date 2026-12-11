@@ -127,3 +127,33 @@ def test_webhook_endpoint_secret_auth_and_bypass_admin_middleware():
     finally:
         settings.bank_webhook_secret = orig_secret
         settings.api_auth_token = orig_api_token
+
+
+def test_webhook_blocked_when_secret_missing_in_hardened_mode():
+    client = TestClient(app)
+    orig_secret = settings.bank_webhook_secret
+    orig_demo = settings.demo_mode
+    orig_api_token = settings.api_auth_token
+    sample_body = {
+        "reference_number": "VCB-UNAUTH-1",
+        "amount": 5000000,
+        "direction": "IN",
+        "description": "TT ACC-SINV-2026-00004",
+    }
+    try:
+        # Case 1: DEMO_MODE=False without BANK_WEBHOOK_SECRET -> 401
+        settings.bank_webhook_secret = ""
+        settings.demo_mode = False
+        settings.api_auth_token = ""
+        r1 = client.post("/api/bank-reconciliation/webhook", json=sample_body)
+        assert r1.status_code == 401
+
+        # Case 2: API_AUTH_TOKEN set without BANK_WEBHOOK_SECRET -> 401
+        settings.demo_mode = True
+        settings.api_auth_token = "admin-token"
+        r2 = client.post("/api/bank-reconciliation/webhook", json=sample_body)
+        assert r2.status_code == 401
+    finally:
+        settings.bank_webhook_secret = orig_secret
+        settings.demo_mode = orig_demo
+        settings.api_auth_token = orig_api_token
