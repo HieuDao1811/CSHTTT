@@ -15,11 +15,11 @@ Nền tảng quản trị tài chính và thu hồi công nợ tự động tíc
     - `Reconciliation Rule`: Quy tắc đối soát ngân hàng (`regex_pattern`, `min_confidence`, `tolerance_amount`, `auto_submit`) điều khiển tự động đối soát hàng loạt theo chính sách.
   - **Cổng Khách hàng 2 chiều (Customer Self-Service Portal)**: Mỗi email nhắc nợ gửi tới Mailpit chứa nút bấm trực tiếp (`http://localhost:5173/?portal=<invoice>`) giúp khách hàng tra cứu hóa đơn, sao chép cú pháp chuyển khoản Vietcombank và gửi phản hồi (*Báo đã chuyển khoản / Hẹn ngày trả / Khiếu nại tranh chấp*) đồng bộ ngược về ERPNext `Debt Follow Up` và tự kích hoạt Guardrail AI!
   - **Xuất Báo cáo Quản lý (CSV chuẩn Excel UTF-8 BOM)**: Xuất trực tiếp Báo cáo Tuổi nợ AR Aging, Nhật ký Thu hồi Công nợ AI và Báo cáo Ngân sách Dự án.
-  - **Kiểm thử tự động (`pytest` + `verify_e2e.py`)**: Chạy `backend\.venv\Scripts\pytest.exe -v backend\tests\test_core_logic.py`.
+  - **Kiểm thử tự động (`pytest` + `verify_e2e.py`)**: Chạy `backend\.venv\Scripts\pytest.exe -v backend\tests`.
   - **Nguyên tắc kiểm soát kế toán**: Không bao giờ dùng phản hồi AI làm số dư kế toán. Mọi số dư phải thu/phải trả, phân bổ thanh toán và đối soát đều được hạch toán trực tiếp trên ERPNext.
 - **External AI Agent & Financial Automation Backend (FastAPI · `http://localhost:8000`)**:
   - Kết nối ERPNext qua Frappe REST API (Token/Session Auth).
-  - **Đối soát Ngân hàng tự động**: Nhập sao kê CSV Vietcombank → ERPNext `Bank Transaction` → Chấm điểm khớp chứng từ AR/AP (`EXACT`, `PARTIAL`, ngoại lệ) → Kế toán xác nhận tạo `Payment Entry` & liên kết `Bank Transaction Payments`.
+  - **Đối soát Ngân hàng tự động (CSV / Excel `.xlsx` / Webhook Real-time)**: Nhập sao kê CSV hoặc Excel `.xlsx` (tự nhận diện tiêu đề tiếng Việt/Anh & bỏ qua dòng thông tin đầu trang, tải mẫu `GET /api/bank-reconciliation/sample-template.xlsx`), hoặc nhận biến động số dư real-time qua `POST /api/bank-reconciliation/webhook` (hỗ trợ JSON chuẩn, **SePay**, **Casso**, bảo vệ bằng `BANK_WEBHOOK_SECRET`) → tạo `Bank Transaction` trên ERPNext → tự động chấm điểm & đối soát theo `Reconciliation Rule` (`EXACT`, `PARTIAL`, ngoại lệ) → tạo `Payment Entry` & liên kết `Bank Transaction Payments`.
   - **Chấm điểm Tín nhiệm Khách nợ (Credit Scoring 0–100, Hạng A–D)**: Phân tích tỷ lệ thanh toán đúng hạn, số ngày trễ trung bình, tuổi nợ quá hạn, tỷ lệ sử dụng hạn mức tín dụng và lịch sử thất hứa cam kết trực tiếp từ ERPNext.
   - **AI Agent Soạn thư Nhắc nợ 4 Cấp độ Ngôn ngữ**:
     - `SOFT` (Cấp 1 – Mềm dẻo, thiện chí)
