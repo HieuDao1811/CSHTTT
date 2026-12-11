@@ -24,6 +24,7 @@ from ..config import settings
 from ..erp_client import ERPNextError, erp
 from ..security import generate_portal_token
 from .ai_agent import _check_guardrail
+from .approval_workflow import assert_can_approve, resolve_erpnext_user_link
 from .financials import get_customer_emails
 from .policy_config import get_debt_policy
 
@@ -159,8 +160,12 @@ def approve_and_send_reminder(
     subject: str,
     body: str,
     approved_by: str = "Administrator",
+    verified_roles: Optional[set] = None,
     force_new_send_key: bool = False,
 ) -> Dict[str, Any]:
+    # Enforce Level-2 Checker authority (Accounts Manager / System Manager) strictly from verified ERPNext roles
+    assert_can_approve(approved_by, verified_roles)
+    safe_approver = resolve_erpnext_user_link(approved_by)
     with _get_invoice_lock(invoice_name):
         return _approve_and_send_locked(
             follow_up_name=follow_up_name,
@@ -168,7 +173,7 @@ def approve_and_send_reminder(
             tone_level=tone_level,
             subject=subject,
             body=body,
-            approved_by=approved_by,
+            approved_by=safe_approver,
             force_new_send_key=force_new_send_key,
         )
 

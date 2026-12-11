@@ -33,7 +33,7 @@
       "fieldname": "status",
       "fieldtype": "Select",
       "label": "Status",
-      "options": "Open\nDraft Ready\nApproved\nPromised\nDisputed\nEscalated\nResolved\nPaused",
+      "options": "Open\nDraft Ready\nPending Approval\nApproved\nPromised\nDisputed\nEscalated\nResolved\nPaused",
       "default": "Open",
       "in_list_view": 1,
       "in_standard_filter": 1

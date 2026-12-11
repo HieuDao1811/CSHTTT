@@ -5,8 +5,10 @@ import {
   Bot,
   CalendarClock,
   CheckCircle2,
+  ClipboardCheck,
   ExternalLink,
   History,
+  Lock,
   Mail,
   PauseCircle,
   RefreshCw,
@@ -15,11 +17,12 @@ import {
   ShieldCheck,
   Sparkles,
   Star,
+  UserCog,
   XCircle,
 } from 'lucide-react'
 import { api } from '../api/client'
 import { NoticeBanner, PageHeader } from '../components/UiPrimitives'
-import type { DebtFollowUpItem } from '../types'
+import type { AuthUser, DebtFollowUpItem } from '../types'
 import { formatVND, tierBadge, toneStyle } from '../utils/format'
 
 const TONES = ['SOFT', 'FIRM', 'WARNING', 'ESCALATED'] as const
@@ -59,14 +62,19 @@ function CreditScoreRing({ score }: { score: number }) {
   )
 }
 
-export default function DebtAgentPage() {
+export default function DebtAgentPage({ currentUser }: { currentUser: AuthUser }) {
   const [items, setItems] = useState<DebtFollowUpItem[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [scanning, setScanning] = useState(false)
   const [drafting, setDrafting] = useState(false)
   const [sending, setSending] = useState(false)
+  const [submittingApproval, setSubmittingApproval] = useState(false)
+  const [rejectingApproval, setRejectingApproval] = useState(false)
   const [notice, setNotice] = useState<{ type: 'ok' | 'warn' | 'err'; text: string } | null>(null)
+
+  const canApproveAndSend = Boolean(currentUser?.permissions?.can_approve_and_send)
+  const pendingApprovalCount = items.filter((i) => i.status === 'Pending Approval').length
 
   // Composer state
   const [tone, setTone] = useState<string>('SOFT')
@@ -223,6 +231,53 @@ export default function DebtAgentPage() {
     }
   }
 
+  const handleSubmitForApproval = async () => {
+    if (!selected || !subject || !body) {
+      setNotice({ type: 'warn', text: 'Vui lòng soạn bản nháp (Tiêu đề & Nội dung) trước khi trình Quản lý phê duyệt.' })
+      return
+    }
+    setSubmittingApproval(true)
+    setNotice(null)
+    try {
+      const res = await api.submitForApproval({
+        follow_up_name: selected.follow_up_name,
+        invoice_name: selected.invoice_name,
+        tone_level: tone,
+        subject,
+        body,
+        submitted_by: currentUser.user,
+      })
+      setNotice({ type: 'ok', text: res.message })
+      await load(true)
+    } catch (e: any) {
+      setNotice({ type: 'err', text: e.message })
+    } finally {
+      setSubmittingApproval(false)
+    }
+  }
+
+  const handleRejectApproval = async () => {
+    if (!selected) return
+    const reason = window.prompt('Nhập lý do từ chối / yêu cầu Nhân viên công nợ chỉnh sửa lại bản nháp:')
+    if (!reason || !reason.trim()) return
+    setRejectingApproval(true)
+    setNotice(null)
+    try {
+      const res = await api.rejectApproval({
+        follow_up_name: selected.follow_up_name,
+        invoice_name: selected.invoice_name,
+        reason: reason.trim(),
+        rejected_by: currentUser.user,
+      })
+      setNotice({ type: 'warn', text: res.message })
+      await load(true)
+    } catch (e: any) {
+      setNotice({ type: 'err', text: e.message })
+    } finally {
+      setRejectingApproval(false)
+    }
+  }
+
   const handleApproveAndSend = async () => {
     if (!selected || !subject || !body) {
       setNotice({ type: 'warn', text: 'Vui lòng bấm "AI Tự chọn Giọng & Soạn thư" trước khi phê duyệt gửi.' })
@@ -237,7 +292,7 @@ export default function DebtAgentPage() {
         tone_level: tone,
         subject,
         body,
-        approved_by: 'Administrator',
+        approved_by: currentUser.user,
         force_new_send_key: forceResend,
       })
       setNotice({
@@ -281,6 +336,39 @@ export default function DebtAgentPage() {
       />
 
       {notice && <NoticeBanner type={notice.type} text={notice.text} onClose={() => setNotice(null)} />}
+
+      {/* Real ERPNext Authenticated Session Banner (Maker-Checker RBAC) */}
+      <div className="surface-card flex flex-wrap items-center justify-between gap-3 border-l-4 border-l-blue-600 px-4 py-3">
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 text-blue-700">
+            <UserCog className="h-4 w-4" aria-hidden="true" />
+          </span>
+          <div>
+            <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-900">
+              <span>
+                Phiên đăng nhập thật từ ERPNext: <code className="text-blue-700">{currentUser.user}</code> ({currentUser.full_name})
+              </span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                  canApproveAndSend ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'
+                }`}
+              >
+                {currentUser.primary_role}
+              </span>
+              {pendingApprovalCount > 0 && (
+                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                  {pendingApprovalCount} hồ sơ Chờ duyệt
+                </span>
+              )}
+            </div>
+            <p className="text-[11.5px] text-slate-500">
+              {canApproveAndSend
+                ? 'Thẩm quyền Cấp 2 (Checker): Có quyền Phê duyệt & Gửi Email hoặc Từ chối trả về cho Nhân viên chỉnh sửa.'
+                : 'Thẩm quyền Cấp 1 (Maker): Chỉ được soạn bản nháp & Trình duyệt; để duyệt gửi vui lòng đăng xuất và đăng nhập tài khoản Quản lý (ql@viettech.vn).'}
+            </p>
+          </div>
+        </div>
+      </div>
 
       {/* 6-Step Controlled Reminder Pipeline */}
       <div className="surface-card p-3.5">
@@ -744,7 +832,7 @@ export default function DebtAgentPage() {
                   </div>
                 </div>
 
-                {/* Human-in-the-Loop Action Footer */}
+                {/* Human-in-the-Loop 2-Level Action Footer */}
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
                   <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-600">
                     <input
@@ -757,16 +845,54 @@ export default function DebtAgentPage() {
                       Tạo <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px]">send_key</code> mới (bỏ qua chặn gửi trùng trong ngày)
                     </span>
                   </label>
-                  <button
-                    type="button"
-                    onClick={handleApproveAndSend}
-                    disabled={sending || !subject || !body}
-                    className="btn-emerald py-2.5"
-                  >
-                    <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-                    <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                    {sending ? 'Đang kiểm tra số dư ERPNext & Gửi...' : 'Phê duyệt, Xác minh Số dư & Gửi Email'}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSubmitForApproval}
+                      disabled={submittingApproval || !subject || !body || selected.status === 'Resolved'}
+                      className="btn-primary py-2.5 text-xs"
+                      title="Cấp 1 (Accounts User): Gửi bản nháp sang hàng chờ Quản lý phê duyệt"
+                    >
+                      <ClipboardCheck className="h-4 w-4" aria-hidden="true" />
+                      {submittingApproval ? 'Đang trình duyệt...' : 'Gửi yêu cầu Phê duyệt (Cấp 1)'}
+                    </button>
+
+                    {canApproveAndSend && selected.status === 'Pending Approval' && (
+                      <button
+                        type="button"
+                        onClick={handleRejectApproval}
+                        disabled={rejectingApproval}
+                        className="btn-secondary border-rose-200 text-xs text-rose-700 hover:bg-rose-50"
+                      >
+                        <XCircle className="h-4 w-4" aria-hidden="true" />
+                        {rejectingApproval ? 'Đang trả về...' : 'Từ chối / Trả về sửa'}
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={handleApproveAndSend}
+                      disabled={!canApproveAndSend || sending || !subject || !body}
+                      className="btn-emerald py-2.5 text-xs disabled:cursor-not-allowed disabled:opacity-50"
+                      title={
+                        canApproveAndSend
+                          ? 'Cấp 2 (Accounts Manager): Phê duyệt, kiểm tra số dư trực tiếp trên ERPNext & gửi Email'
+                          : 'Bị khóa: Chỉ vai trò Accounts Manager mới có quyền phê duyệt & gửi Email'
+                      }
+                    >
+                      {canApproveAndSend ? (
+                        <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <Lock className="h-4 w-4" aria-hidden="true" />
+                      )}
+                      <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                      {!canApproveAndSend
+                        ? 'Phê duyệt & Gửi (Cần Accounts Manager)'
+                        : sending
+                          ? 'Đang kiểm tra số dư ERPNext & Gửi...'
+                          : 'Phê duyệt, Xác minh Số dư & Gửi Email'}
+                    </button>
+                  </div>
                 </div>
               </section>
 

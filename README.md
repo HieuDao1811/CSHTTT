@@ -9,9 +9,9 @@ Nền tảng quản trị tài chính và thu hồi công nợ tự động tíc
 - **Frappe / ERPNext v15 (Docker Stack · `http://localhost:8080`)**:
   - Lưu trữ toàn bộ chứng từ kế toán chuẩn (`Company` VND, `Customer`, `Supplier`, `Sales Invoice` kèm `Payment Schedule`, `Purchase Invoice`, `Payment Entry`, `Bank Account`, `Bank Transaction`, `Project`, `Cost Center`, `Budget`).
   - Cài đặt **4 Custom DocTypes mở rộng** ngay trong ERPNext (`frappe_app/debt_collection/` — khớp 100% sơ đồ DocType 4 tầng):
-    - `Debt Follow Up`: `customer`, `invoice`, `status`, `assigned_to`, `promise_date`, `dispute_reason`, `credit_score`, `risk_tier`, `recommended_tone`, `overdue_days`, `outstanding_amount`, `reminder_events`.
-    - `Reminder Event` (Child Table): `tone_level`, `subject`, `draft_body`, `ai_rationale`, `ai_provider`, `approved_by`, `approved_at`, `checked_at`, `balance_at_check`, `send_key`, `sent_at`, `outcome`.
-    - `Debt Policy` (**Single DocType**): Cấu hình chung toàn công ty (`aging_buckets`, `reminder_cooldown`, `enable_ai_draft`, `llm_model`, ngưỡng quá hạn SOFT/FIRM/WARNING và công tắc Guardrails tự tạm dừng).
+    - `Debt Follow Up`: `customer`, `invoice`, `status` (gồm `Pending Approval`), `assigned_to`, `promise_date`, `dispute_reason`, `credit_score`, `risk_tier`, `recommended_tone`, `overdue_days`, `outstanding_amount`, `reminder_events`.
+    - `Reminder Event` (Child Table): `tone_level`, `subject`, `draft_body`, `ai_rationale`, `ai_provider`, `approved_by`, `approved_at`, `checked_at`, `balance_at_check`, `send_key`, `sent_at`, `outcome` (gồm `Pending Approval`, `Rejected`).
+    - `Debt Policy` (**Single DocType**): Cấu hình chung toàn công ty (`aging_buckets`, `reminder_cooldown`, `enable_ai_draft`, `llm_model`, ngưỡng quá hạn SOFT/FIRM/WARNING, công tắc Guardrails, và **lịch Cron quét tuổi nợ hằng ngày**: `enable_daily_cron`, `daily_scan_time`, `scan_timezone`, `last_auto_scan_at`, `last_auto_scan_summary`).
     - `Reconciliation Rule`: Quy tắc đối soát ngân hàng (`regex_pattern`, `min_confidence`, `tolerance_amount`, `auto_submit`) điều khiển tự động đối soát hàng loạt theo chính sách.
   - **Cổng Khách hàng 2 chiều (Customer Self-Service Portal)**: Mỗi email nhắc nợ gửi tới Mailpit chứa nút bấm trực tiếp (`http://localhost:5173/?portal=<invoice>`) giúp khách hàng tra cứu hóa đơn, sao chép cú pháp chuyển khoản Vietcombank và gửi phản hồi (*Báo đã chuyển khoản / Hẹn ngày trả / Khiếu nại tranh chấp*) đồng bộ ngược về ERPNext `Debt Follow Up` và tự kích hoạt Guardrail AI!
   - **Xuất Báo cáo Quản lý (CSV chuẩn Excel UTF-8 BOM)**: Xuất trực tiếp Báo cáo Tuổi nợ AR Aging, Nhật ký Thu hồi Công nợ AI và Báo cáo Ngân sách Dự án.
@@ -27,6 +27,11 @@ Nền tảng quản trị tài chính và thu hồi công nợ tự động tíc
     - `WARNING` (Cấp 3 – Cảnh báo nghiêm khắc, hạn 48h & cảnh báo khóa hạn mức)
     - `ESCALATED` (Cấp 4 – Cảnh báo cuối & chuyển bộ phận pháp chế)
     - Hỗ trợ **Google Gemini (`google-genai` SDK, `gemini-4-hydrogen`)** khi cấu hình `GEMINI_API_KEY`, và tích hợp sẵn **Vietnamese Financial NLG Engine Fallback** chạy hoàn chỉnh 100% không cần API key.
+  - **Xác thực & Phân quyền Phê duyệt 2 cấp (Real ERPNext User + HMAC-SHA256 Signed Bearer Token)**:
+    - Đăng nhập thật qua Frappe Auth (`/api/method/login` trên `POST /api/auth/login`), lấy đúng vai trò từ DocType `User` trên ERPNext và cấp phiên **HMAC-SHA256 Signed Bearer Token** (hạn 12 giờ).
+    - **Cấp 1 (`Accounts User` — Maker):** Lập bản nháp AI và gửi yêu cầu phê duyệt (`Pending Approval`), bị chặn `403 Forbidden` nếu thử tự gửi email hoặc từ chối duyệt.
+    - **Cấp 2 (`Accounts Manager` / `System Manager` — Checker):** Phê duyệt & Gửi Email (lưu đúng tài khoản `User` thật vào `Reminder Event`) hoặc Từ chối trả về `Draft Ready` kèm lý do.
+  - **Lịch Cron Quét Tuổi nợ Định kỳ (APScheduler `CronTrigger` ↔ ERPNext `Debt Policy`)**: Tự chạy cố định hằng ngày (mặc định `07:00` múi giờ `Asia/Ho_Chi_Minh`), lưu bền cấu hình & kết quả lần quét gần nhất lên `Debt Policy`, hỗ trợ bấm chạy quét ngay (`POST /api/system/scheduler/run-now`).
   - **Kiểm soát An toàn trước khi Gửi (Guardrails & Human-in-the-Loop)**:
     - Tự động tạm dừng nếu hóa đơn đang **Tranh chấp (`dispute_reason`)** hoặc còn hạn **Cam kết thanh toán (`promise_date`)**.
     - **Kiểm tra số dư trực tiếp (`checked_at`, `balance_at_check`)** ngay trước khi gửi SMTP: nếu khách vừa thanh toán/đối soát (`outstanding_amount == 0`), hệ thống lập tức hủy gửi (`Skipped - Paid`) và đóng hồ sơ!
@@ -81,13 +86,22 @@ d:\University\httt\
    npm run dev
    ```
 
-### Địa chỉ truy cập
+### Địa chỉ truy cập & Tài khoản Đăng nhập
 | Dịch vụ | URL | Tài khoản |
 |---|---|---|
-| **Control Tower Dashboard (React)** | http://localhost:5173 | Truy cập trực tiếp |
-| **ERPNext v15 Desk (Nguồn chuẩn)** | http://localhost:8080 | `Administrator` / `admin` |
+| **Control Tower Dashboard (React)** | http://localhost:5173 | Đăng nhập bằng tài khoản `User` ERPNext bên dưới |
+| **ERPNext v15 Desk (Nguồn chuẩn)** | http://localhost:8080 | `Administrator` / `admin` (hoặc 2 tài khoản bên dưới) |
 | **Mailpit Email Inbox (Xem thư gửi)** | http://localhost:8025 | Không cần đăng nhập |
 | **FastAPI Swagger API Docs** | http://localhost:8000/docs | Không cần đăng nhập |
+
+#### Tài khoản `User` thật trên ERPNext (được tạo tự động bởi `seed_erpnext.py`)
+| Tài khoản (Email) | Mật khẩu | Vai trò ERPNext (`Role`) | Quyền thao tác |
+|---|---|---|---|
+| `nv@viettech.vn` | `VietTech@2026` | `Accounts User` (Cấp 1 · Maker) | Soạn nháp AI & Trình duyệt (`Pending Approval`), **không được tự duyệt gửi** |
+| `ql@viettech.vn` | `VietTech@2026` | `Accounts Manager` (Cấp 2 · Checker) | **Phê duyệt & Gửi Email** hoặc **Từ chối trả về sửa** |
+| `Administrator` | `admin` | `System Manager` | Toàn quyền quản trị hệ thống |
+
+> *Lưu ý khi kéo code mới về máy:* Chạy lại `backend\.venv\Scripts\python.exe erpnext_setup\seed_erpnext.py` (hoặc `.\start.ps1`) để tự động tạo 2 tài khoản `nv@viettech.vn`, `ql@viettech.vn` và đồng bộ các trường Cron/Workflow mới lên ERPNext.
 
 ---
 
@@ -105,5 +119,7 @@ d:\University\httt\
    - **Cty CP Xây dựng Đại Nam** (Hạng C, lịch sử trả chậm 26 ngày, quá hạn 38 ngày) → AI chọn **Cấp 3 – Cảnh báo nghiêm khắc**.
    - **Cty CP Đầu tư Hưng Thịnh Group** (Hạng D, thất hứa cam kết, quá hạn 68 ngày) → AI chọn **Cấp 4 – Cảnh báo cuối / Pháp chế**.
 2. **Guardrail Tranh chấp**: Chọn **Cty TNHH Thiết bị Y tế Tâm Đức** → hệ thống tự động tạm dừng nhắc nợ do đang có tranh chấp nghiệm thu.
-3. **Phê duyệt, Kiểm tra Số dư trực tiếp & Gửi Email**: Chọn hóa đơn → bấm **AI Tự chọn Giọng & Soạn thư** → rà soát/chỉnh sửa → bấm **Phê duyệt, Xác minh Số dư & Gửi Email** → mở `http://localhost:8025` xem email HTML đã gửi và kiểm tra bảng con `Reminder Event` ngay trong DocType `Debt Follow Up` trên ERPNext!
+3. **Phê duyệt 2 cấp (Maker – Checker), Kiểm tra Số dư trực tiếp & Gửi Email**:
+   - Đăng nhập bằng **`nv@viettech.vn`** / **`VietTech@2026`** (`Accounts User`) → chọn hóa đơn → bấm **AI Tự chọn Giọng & Soạn thư** → chỉnh sửa → bấm **Gửi yêu cầu Phê duyệt (Cấp 1)** (nút duyệt gửi sẽ bị khóa).
+   - Đăng xuất và đăng nhập bằng **`ql@viettech.vn`** / **`VietTech@2026`** (`Accounts Manager`) → xem hồ sơ đang `Pending Approval` → bấm **Phê duyệt, Xác minh Số dư & Gửi Email** (hoặc **Từ chối / Trả về sửa**) → mở `http://localhost:8025` xem email HTML đã gửi và kiểm tra bảng con `Reminder Event` ngay trong DocType `Debt Follow Up` trên ERPNext!
 4. **Kiểm chứng Chặn gửi khi vừa Đối soát xong**: Đối soát khoản 55 triệu của **Hoàng Long** ở tab *Đối soát Ngân hàng*, sau đó thử bấm gửi thư cho Hoàng Long → hệ thống kiểm tra số dư trực tiếp từ ERPNext (= 0 VND) và tự động hủy gửi (`Skipped - Paid`).

@@ -1,12 +1,24 @@
-from fastapi import APIRouter, HTTPException
+from typing import Optional
+from fastapi import APIRouter, Header, HTTPException
 
 from ..erp_client import ERPNextError
-from ..schemas import ApproveAndSendRequest, DraftReminderRequest, UpdateGuardrailRequest
+from ..schemas import (
+    ApproveAndSendRequest,
+    DraftReminderRequest,
+    RejectApprovalRequest,
+    SubmitApprovalRequest,
+    UpdateGuardrailRequest,
+)
 from ..services.ai_agent import (
     TONE_META,
     draft_reminder_for_invoice,
     sync_overdue_follow_ups,
     update_follow_up_guardrail,
+)
+from ..services.approval_workflow import (
+    reject_draft_approval,
+    resolve_authenticated_actor,
+    submit_draft_for_approval,
 )
 from ..services.credit_scoring import compute_all_customer_credit_profiles
 from ..services.email_dispatcher import approve_and_send_reminder
@@ -113,17 +125,66 @@ def api_update_guardrail(req: UpdateGuardrailRequest):
         raise HTTPException(status_code=400, detail=str(exc))
 
 
-@router.post("/approve-and-send")
-def api_approve_and_send(req: ApproveAndSendRequest):
+@router.post("/submit-approval")
+def api_submit_approval(
+    req: SubmitApprovalRequest,
+    authorization: Optional[str] = Header(default=None),
+):
     try:
+        actor_user, verified_roles = resolve_authenticated_actor(authorization, fallback_user=req.submitted_by)
+        return submit_draft_for_approval(
+            follow_up_name=req.follow_up_name,
+            invoice_name=req.invoice_name,
+            tone_level=req.tone_level,
+            subject=req.subject,
+            body=req.body,
+            submitted_by=actor_user,
+            verified_roles=verified_roles,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except (ERPNextError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/reject-approval")
+def api_reject_approval(
+    req: RejectApprovalRequest,
+    authorization: Optional[str] = Header(default=None),
+):
+    try:
+        actor_user, verified_roles = resolve_authenticated_actor(authorization, fallback_user=req.rejected_by)
+        return reject_draft_approval(
+            follow_up_name=req.follow_up_name,
+            invoice_name=req.invoice_name,
+            reason=req.reason,
+            rejected_by=actor_user,
+            verified_roles=verified_roles,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except (ERPNextError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/approve-and-send")
+def api_approve_and_send(
+    req: ApproveAndSendRequest,
+    authorization: Optional[str] = Header(default=None),
+):
+    try:
+        actor_user, verified_roles = resolve_authenticated_actor(authorization, fallback_user=req.approved_by)
         return approve_and_send_reminder(
             follow_up_name=req.follow_up_name,
             invoice_name=req.invoice_name,
             tone_level=req.tone_level,
             subject=req.subject,
             body=req.body,
-            approved_by=req.approved_by,
+            approved_by=actor_user,
+            verified_roles=verified_roles,
             force_new_send_key=req.force_new_send_key,
         )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
     except (ERPNextError, ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))

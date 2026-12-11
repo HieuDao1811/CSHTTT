@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react'
 import {
   ArrowRight,
   CheckCircle2,
+  Clock,
   ExternalLink,
   KeyRound,
   Layers,
   Mail,
+  Play,
   RefreshCw,
   Server,
   Sparkles,
@@ -23,6 +25,7 @@ export default function SystemGuidePage() {
   const [autoScanInterval, setAutoScanInterval] = useState('0')
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
   const [loading, setLoading] = useState(false)
+  const [scanningNow, setScanningNow] = useState(false)
 
   const load = async () => {
     setLoading(true)
@@ -59,6 +62,23 @@ export default function SystemGuidePage() {
       setGeminiKey('')
     } catch (err: any) {
       setNotice({ type: 'err', text: `Lỗi cấu hình: ${err.message}` })
+    }
+  }
+
+  const handleRunScanNow = async () => {
+    setScanningNow(true)
+    setNotice(null)
+    try {
+      const res = await api.runOverdueScanNow()
+      setStatus((prev) => (prev ? { ...prev, scheduler: res.scheduler } : prev))
+      setNotice({
+        type: res.scan.status === 'ok' ? 'ok' : 'err',
+        text: res.scan.summary || 'Đã chạy quét tuổi nợ thủ công.',
+      })
+    } catch (err: any) {
+      setNotice({ type: 'err', text: `Lỗi chạy quét tuổi nợ: ${err.message}` })
+    } finally {
+      setScanningNow(false)
     }
   }
 
@@ -156,6 +176,72 @@ export default function SystemGuidePage() {
           </a>
         </div>
       </div>
+
+      {/* Daily Cron Scheduler Telemetry Panel */}
+      <section className="surface-card border-l-4 border-l-emerald-500 p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+              <Clock className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                Lịch Cron Quét Tuổi nợ Định kỳ (APScheduler ↔ ERPNext Debt Policy)
+              </h2>
+              <p className="text-xs text-slate-500">
+                Cấu hình giờ chạy cố định ở tab <strong>Chính sách &amp; Rule</strong>; lịch được lưu bền trong ERPNext và tự nạp lại mỗi khi khởi động server.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleRunScanNow}
+            disabled={scanningNow}
+            className="btn-emerald text-xs"
+          >
+            <Play className="h-3.5 w-3.5" aria-hidden="true" />
+            {scanningNow ? 'Đang quét tuổi nợ...' : 'Chạy quét tuổi nợ ngay'}
+          </button>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Trạng thái Cron hằng ngày</div>
+            <div className="mt-1 text-sm font-bold text-slate-900">
+              {status?.scheduler?.daily_cron_enabled
+                ? `Đang bật · ${status.scheduler.daily_scan_time} (${status.scheduler.scan_timezone})`
+                : 'Đang tắt'}
+            </div>
+            <div className="mt-1 text-xs text-slate-500">
+              {status?.scheduler?.interval_minutes
+                ? `Kèm chu kỳ quét phụ mỗi ${status.scheduler.interval_minutes} phút`
+                : 'Chu kỳ quét phụ theo phút: Đang tắt'}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Lần chạy Cron kế tiếp</div>
+            <div className="mt-1 font-mono text-sm font-bold text-emerald-700">
+              {status?.scheduler?.next_daily_run_at
+                ? new Date(status.scheduler.next_daily_run_at).toLocaleString('vi-VN')
+                : 'Chưa lên lịch'}
+            </div>
+            <div className="mt-1 text-xs text-slate-500">Tự gọi sync_overdue_follow_ups() vào ERPNext</div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Lần quét gần nhất</div>
+            <div className="mt-1 font-mono text-xs font-bold text-slate-800">
+              {status?.scheduler?.last_scan?.ran_at
+                ? new Date(status.scheduler.last_scan.ran_at).toLocaleString('vi-VN')
+                : 'Chưa có lần quét nào'}
+            </div>
+            <div className="mt-1 text-xs text-slate-600">
+              {status?.scheduler?.last_scan?.summary || 'Bấm "Chạy quét tuổi nợ ngay" để kiểm tra.'}
+            </div>
+          </div>
+        </div>
+      </section>
 
       {/* Optional Gemini Key Config */}
       <form onSubmit={handleSaveAiConfig} className="surface-card p-6">

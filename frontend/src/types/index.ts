@@ -187,9 +187,46 @@ export interface DebtFollowUpItem {
   erpnext_invoice_url: string
 }
 
+export interface AuthUser {
+  user: string
+  full_name: string
+  primary_role: string
+  roles: string[]
+  permissions: {
+    can_draft: boolean
+    can_submit_approval: boolean
+    can_approve_and_send: boolean
+    can_reject_approval: boolean
+  }
+  auth_mechanism?: string
+}
+
+export interface SchedulerStatus {
+  running: boolean
+  daily_cron_enabled: boolean
+  daily_scan_time: string
+  scan_timezone: string
+  next_daily_run_at: string | null
+  interval_minutes: number
+  next_interval_run_at: string | null
+  last_scan: {
+    ran_at: string
+    trigger: string
+    status: string
+    overdue_count?: number
+    ready_count?: number
+    blocked_count?: number
+    summary: string
+    error?: string | null
+  } | null
+}
+
 export interface SystemStatus {
   erpnext: { connected: boolean; url: string; site: string; company: string; currency: string }
   mailpit: { connected: boolean; ui_url: string; smtp: string; messages_count: number }
   ai_engine: { gemini_configured: boolean; gemini_model: string; active_provider: string }
   auto_scan_interval_minutes: number
+  scheduler?: SchedulerStatus
+  demo_mode?: boolean
+  api_auth_enabled?: boolean
 }

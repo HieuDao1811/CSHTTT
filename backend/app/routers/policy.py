@@ -10,6 +10,11 @@ from ..services.policy_config import (
     update_debt_policy,
     upsert_reconciliation_rule,
 )
+from ..services.scheduler_service import (
+    parse_scan_time,
+    resolve_timezone,
+    sync_scheduler_from_policy,
+)
 
 router = APIRouter(prefix="/api/policy", tags=["Debt Policy & Reconciliation Rules"])
 
@@ -27,6 +32,26 @@ class DebtPolicyUpdate(BaseModel):
     auto_pause_on_dispute: Optional[int] = Field(default=None, ge=0, le=1)
     auto_pause_on_promise: Optional[int] = Field(default=None, ge=0, le=1)
     auto_pause_on_payment_claim: Optional[int] = Field(default=None, ge=0, le=1)
+    enable_daily_cron: Optional[int] = Field(default=None, ge=0, le=1)
+    daily_scan_time: Optional[str] = None
+    scan_timezone: Optional[str] = None
+
+    @field_validator("daily_scan_time")
+    @classmethod
+    def validate_daily_scan_time(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        hour, minute = parse_scan_time(value)
+        return f"{hour:02d}:{minute:02d}"
+
+    @field_validator("scan_timezone")
+    @classmethod
+    def validate_scan_timezone(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        resolve_timezone(cleaned)
+        return cleaned
 
     @model_validator(mode="after")
     def validate_thresholds(self) -> "DebtPolicyUpdate":
@@ -76,9 +101,13 @@ def api_get_debt_policy():
 @router.put("/debt-policy")
 def api_update_debt_policy(req: DebtPolicyUpdate):
     try:
-        return update_debt_policy(req.model_dump(exclude_none=True))
-    except ERPNextError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+        updated = update_debt_policy(req.model_dump(exclude_none=True))
+        updated["scheduler"] = sync_scheduler_from_policy(updated)
+        return updated
+    except (ERPNextError, ValueError) as exc:
+        status_code = exc.status_code if isinstance(exc, ERPNextError) else 400
+        detail = exc.message if isinstance(exc, ERPNextError) else str(exc)
+        raise HTTPException(status_code=status_code, detail=detail)
 
 
 @router.get("/reconciliation-rules")

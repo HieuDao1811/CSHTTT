@@ -65,7 +65,26 @@ class ApproveAndSendRequest(BaseModel):
     subject: str
     body: str
     approved_by: str = "Administrator"
+    actor_role: Optional[str] = None
     force_new_send_key: bool = False
+
+
+class SubmitApprovalRequest(BaseModel):
+    follow_up_name: str
+    invoice_name: str
+    tone_level: str
+    subject: str
+    body: str
+    submitted_by: str = "ketoan.congno@viettech.vn"
+    actor_role: Optional[str] = None
+
+
+class RejectApprovalRequest(BaseModel):
+    follow_up_name: str
+    invoice_name: str
+    reason: str = Field(min_length=2, max_length=500)
+    rejected_by: str = "truongphong.ketoan@viettech.vn"
+    actor_role: Optional[str] = None
 
 
 class RuntimeConfigUpdate(BaseModel):

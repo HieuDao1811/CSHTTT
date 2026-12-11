@@ -1,13 +1,39 @@
 const BASE = ''
-const API_TOKEN = (import.meta as any).env?.VITE_API_AUTH_TOKEN || ''
+const STATIC_API_TOKEN = (import.meta as any).env?.VITE_API_AUTH_TOKEN || ''
+const SESSION_STORAGE_KEY = 'vt_erpnext_session_token'
+
+export function getSessionToken(): string {
+  try {
+    return window.localStorage.getItem(SESSION_STORAGE_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+export function setSessionToken(token: string): void {
+  try {
+    window.localStorage.setItem(SESSION_STORAGE_KEY, token)
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function clearSessionToken(): void {
+  try {
+    window.localStorage.removeItem(SESSION_STORAGE_KEY)
+  } catch {
+    // ignore
+  }
+}
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const baseHeaders: Record<string, string> = {}
   if (!(options?.body instanceof FormData)) {
     baseHeaders['Content-Type'] = 'application/json'
   }
-  if (API_TOKEN) {
-    baseHeaders['Authorization'] = `Bearer ${API_TOKEN}`
+  const activeToken = getSessionToken() || STATIC_API_TOKEN
+  if (activeToken) {
+    baseHeaders['Authorization'] = `Bearer ${activeToken}`
   }
   const res = await fetch(`${BASE}${path}`, {
     ...options,
@@ -32,6 +58,14 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  login: (username: string, password: string) =>
+    request<{ token: string } & import('../types').AuthUser>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+  getMe: () => request<import('../types').AuthUser>('/api/auth/me'),
+  logout: () => request<any>('/api/auth/logout', { method: 'POST' }),
+
   getDashboard: () => request<import('../types').DashboardData>('/api/dashboard'),
   getSalesInvoices: () =>
     request<{ invoices: import('../types').SalesInvoice[]; aging: any[] }>('/api/invoices/sales?include_schedule=true'),
@@ -119,11 +153,28 @@ export const api = {
     request<any>('/api/debt-agent/draft', { method: 'POST', body: JSON.stringify(payload) }),
   updateGuardrail: (payload: any) =>
     request<any>('/api/debt-agent/guardrail', { method: 'POST', body: JSON.stringify(payload) }),
+  submitForApproval: (payload: any) =>
+    request<any>('/api/debt-agent/submit-approval', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  rejectApproval: (payload: any) =>
+    request<any>('/api/debt-agent/reject-approval', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   approveAndSend: (payload: any) =>
-    request<any>('/api/debt-agent/approve-and-send', { method: 'POST', body: JSON.stringify(payload) }),
+    request<any>('/api/debt-agent/approve-and-send', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   getSystemStatus: () => request<import('../types').SystemStatus>('/api/system/status'),
   updateSystemConfig: (payload: any) =>
     request<import('../types').SystemStatus>('/api/system/config', { method: 'POST', body: JSON.stringify(payload) }),
+  runOverdueScanNow: () =>
+    request<{ scan: any; scheduler: import('../types').SchedulerStatus }>('/api/system/scheduler/run-now', {
+      method: 'POST',
+    }),
   getMailpitMessages: () => request<{ total: number; messages: any[] }>('/api/system/mailpit/messages'),
 }

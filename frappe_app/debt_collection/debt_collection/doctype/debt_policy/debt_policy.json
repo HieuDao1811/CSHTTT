@@ -77,6 +77,45 @@
       "fieldtype": "Check",
       "label": "Auto-Pause when Customer Claims Payment",
       "default": "1"
+    },
+    {
+      "fieldname": "sec_scheduler",
+      "fieldtype": "Section Break",
+      "label": "Daily Overdue Cron Scheduler"
+    },
+    {
+      "fieldname": "enable_daily_cron",
+      "fieldtype": "Check",
+      "label": "Enable Daily Overdue Scan Cron",
+      "default": "1"
+    },
+    {
+      "fieldname": "daily_scan_time",
+      "fieldtype": "Data",
+      "label": "Daily Scan Time (HH:MM)",
+      "default": "07:00"
+    },
+    {
+      "fieldname": "scan_timezone",
+      "fieldtype": "Data",
+      "label": "Scan Timezone",
+      "default": "Asia/Ho_Chi_Minh"
+    },
+    {
+      "fieldname": "col_break_scheduler",
+      "fieldtype": "Column Break"
+    },
+    {
+      "fieldname": "last_auto_scan_at",
+      "fieldtype": "Datetime",
+      "label": "Last Auto Scan At",
+      "read_only": 1
+    },
+    {
+      "fieldname": "last_auto_scan_summary",
+      "fieldtype": "Small Text",
+      "label": "Last Auto Scan Summary",
+      "read_only": 1
     }
   ],
   "permissions": [

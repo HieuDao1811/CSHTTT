@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ExternalLink, Plus, RefreshCw, Save, ShieldCheck, Sliders } from 'lucide-react'
+import { Clock, ExternalLink, Play, Plus, RefreshCw, Save, ShieldCheck, Sliders } from 'lucide-react'
 import { api } from '../api/client'
 import { NoticeBanner, PageHeader, ToggleSwitch } from '../components/UiPrimitives'
 import { formatVND } from '../utils/format'
@@ -11,6 +11,7 @@ export default function PolicyConfigPage() {
   const [rules, setRules] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [scanningNow, setScanningNow] = useState(false)
   const [notice, setNotice] = useState<NoticeState>(null)
 
   // New rule form
@@ -57,13 +58,37 @@ export default function PolicyConfigPage() {
         auto_pause_on_dispute: policy.auto_pause_on_dispute ? 1 : 0,
         auto_pause_on_promise: policy.auto_pause_on_promise ? 1 : 0,
         auto_pause_on_payment_claim: policy.auto_pause_on_payment_claim ? 1 : 0,
+        enable_daily_cron: policy.enable_daily_cron ? 1 : 0,
+        daily_scan_time: policy.daily_scan_time || '07:00',
+        scan_timezone: policy.scan_timezone || 'Asia/Ho_Chi_Minh',
       })
       setPolicy(updated)
-      setNotice({ type: 'ok', text: 'Đã lưu Single DocType "Debt Policy" trực tiếp lên ERPNext!' })
+      const cronSummary = updated.enable_daily_cron
+        ? ` · Cron hằng ngày lúc ${updated.daily_scan_time} (${updated.scan_timezone})`
+        : ' · Cron hằng ngày đang tắt'
+      setNotice({ type: 'ok', text: `Đã lưu Single DocType "Debt Policy" lên ERPNext & đồng bộ lịch Cron!${cronSummary}` })
     } catch (err: any) {
       setNotice({ type: 'err', text: `Lỗi lưu Debt Policy: ${err.message}` })
     } finally {
       setSaving(false)
+    }
+  }
+
+  const handleRunScanNow = async () => {
+    setScanningNow(true)
+    setNotice(null)
+    try {
+      const res = await api.runOverdueScanNow()
+      setNotice({
+        type: res.scan.status === 'ok' ? 'ok' : 'err',
+        text: res.scan.summary || 'Đã chạy quét tuổi nợ thủ công.',
+      })
+      const refreshed = await api.getDebtPolicy()
+      setPolicy(refreshed)
+    } catch (err: any) {
+      setNotice({ type: 'err', text: `Lỗi chạy quét tuổi nợ: ${err.message}` })
+    } finally {
+      setScanningNow(false)
     }
   }
 
@@ -258,7 +283,82 @@ export default function PolicyConfigPage() {
             ))}
           </div>
 
-          <div className="mt-5 flex justify-end">
+          {/* Persistent Daily Cron Schedule Section */}
+          <div className="mt-5 rounded-xl border border-emerald-200/90 bg-emerald-50/40 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700">
+                  <Clock className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Lịch Cron Quét Tuổi nợ Hằng ngày (Lưu bền trên ERPNext Debt Policy)
+                  </h3>
+                  <p className="text-xs text-slate-600">
+                    Tự động chạy đúng giờ cố định mỗi ngày để đồng bộ hóa đơn quá hạn vào Debt Follow Up — không bị mất khi khởi động lại server.
+                  </p>
+                </div>
+              </div>
+              <ToggleSwitch
+                checked={Boolean(policy.enable_daily_cron)}
+                onChange={(next) => setPolicy({ ...policy, enable_daily_cron: next ? 1 : 0 })}
+                label="Bật Cron hằng ngày"
+              />
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  Giờ chạy cố định hằng ngày (24h · HH:MM)
+                </label>
+                <input
+                  type="time"
+                  value={policy.daily_scan_time || '07:00'}
+                  onChange={(e) => setPolicy({ ...policy, daily_scan_time: e.target.value })}
+                  disabled={!policy.enable_daily_cron}
+                  className="input-base font-mono disabled:opacity-50"
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">Múi giờ (IANA Timezone)</label>
+                <select
+                  value={policy.scan_timezone || 'Asia/Ho_Chi_Minh'}
+                  onChange={(e) => setPolicy({ ...policy, scan_timezone: e.target.value })}
+                  disabled={!policy.enable_daily_cron}
+                  className="input-base font-mono disabled:opacity-50"
+                >
+                  <option value="Asia/Ho_Chi_Minh">Asia/Ho_Chi_Minh (UTC+7 · Việt Nam)</option>
+                  <option value="Asia/Singapore">Asia/Singapore (UTC+8)</option>
+                  <option value="Asia/Tokyo">Asia/Tokyo (UTC+9)</option>
+                  <option value="UTC">UTC (UTC+0)</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">Lần quét tự động gần nhất</label>
+                <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">
+                  <div className="font-mono font-semibold text-slate-800">
+                    {policy.last_auto_scan_at || 'Chưa có lịch sử quét'}
+                  </div>
+                  {policy.last_auto_scan_summary && (
+                    <div className="mt-0.5 truncate text-[11px] text-slate-500" title={policy.last_auto_scan_summary}>
+                      {policy.last_auto_scan_summary}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-5 flex flex-wrap items-center justify-end gap-2.5">
+            <button
+              type="button"
+              onClick={handleRunScanNow}
+              disabled={scanningNow}
+              className="btn-emerald"
+            >
+              <Play className="h-4 w-4" aria-hidden="true" />
+              {scanningNow ? 'Đang quét tuổi nợ...' : 'Chạy quét tuổi nợ ngay'}
+            </button>
             <button type="submit" disabled={saving} className="btn-primary">
               <Save className="h-4 w-4" aria-hidden="true" />
               {saving ? 'Đang lưu...' : 'Lưu Debt Policy lên ERPNext'}

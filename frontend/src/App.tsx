@@ -7,6 +7,7 @@ import {
   FolderKanban,
   Landmark,
   LayoutDashboard,
+  LogOut,
   Mail,
   Settings2,
   ShieldCheck,
@@ -14,13 +15,14 @@ import {
   Terminal,
   UserCheck,
 } from 'lucide-react'
-import { api } from './api/client'
-import type { SystemStatus } from './types'
+import { api, clearSessionToken, getSessionToken } from './api/client'
+import type { AuthUser, SystemStatus } from './types'
 import BankReconPage from './pages/BankReconPage'
 import CustomerPortalPage from './pages/CustomerPortalPage'
 import DashboardPage from './pages/DashboardPage'
 import DebtAgentPage from './pages/DebtAgentPage'
 import InvoicesPage from './pages/InvoicesPage'
+import LoginPage from './pages/LoginPage'
 import PolicyConfigPage from './pages/PolicyConfigPage'
 import ProjectBudgetsPage from './pages/ProjectBudgetsPage'
 import SystemGuidePage from './pages/SystemGuidePage'
@@ -73,6 +75,48 @@ export default function App() {
   const [portalInvoice, setPortalInvoice] = useState<string | null>(initial.portalInvoice)
   const [portalToken, setPortalToken] = useState<string | null>(initial.portalToken)
   const [sysStatus, setSysStatus] = useState<SystemStatus | null>(null)
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null)
+  const [authChecked, setAuthChecked] = useState<boolean>(false)
+  const isDirectCustomerPortal = Boolean(portalInvoice)
+
+  useEffect(() => {
+    if (isDirectCustomerPortal) {
+      setAuthChecked(true)
+      return
+    }
+    const existingToken = getSessionToken()
+    if (!existingToken) {
+      setAuthUser(null)
+      setAuthChecked(true)
+      return
+    }
+    let active = true
+    api
+      .getMe()
+      .then((profile) => {
+        if (active) setAuthUser(profile)
+      })
+      .catch(() => {
+        clearSessionToken()
+        if (active) setAuthUser(null)
+      })
+      .finally(() => {
+        if (active) setAuthChecked(true)
+      })
+    return () => {
+      active = false
+    }
+  }, [isDirectCustomerPortal])
+
+  const handleLogout = async () => {
+    try {
+      await api.logout()
+    } catch {
+      // ignore network error on logout
+    }
+    clearSessionToken()
+    setAuthUser(null)
+  }
 
   const setTab = useCallback((nextTab: string) => {
     setTabState(nextTab)
@@ -122,6 +166,28 @@ export default function App() {
   const currency = sysStatus?.erpnext?.currency || 'VND'
 
   const currentNav = NAV_ITEMS.find((n) => n.id === tab) || NAV_ITEMS[0]
+
+  if (isDirectCustomerPortal) {
+    return (
+      <div className="min-h-screen bg-[#F4F7FB] p-4 sm:p-6">
+        <div className="mx-auto max-w-5xl">
+          <CustomerPortalPage initialInvoice={portalInvoice} initialToken={portalToken} />
+        </div>
+      </div>
+    )
+  }
+
+  if (!authChecked) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#0B1220] text-sm font-medium text-slate-300">
+        Đang kiểm tra phiên đăng nhập ERPNext...
+      </div>
+    )
+  }
+
+  if (!authUser) {
+    return <LoginPage onLoginSuccess={(u) => setAuthUser(u)} />
+  }
 
   return (
     <div className="flex min-h-screen bg-[#F4F7FB] text-slate-900">
@@ -296,6 +362,27 @@ export default function App() {
               <Bot className="h-3.5 w-3.5" aria-hidden="true" />
               AI Debt Agent
             </button>
+            <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1">
+              <span className="font-semibold text-slate-800">{authUser.user}</span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                  authUser.permissions.can_approve_and_send
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-blue-100 text-blue-800'
+                }`}
+              >
+                {authUser.primary_role}
+              </span>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="ml-1 inline-flex cursor-pointer items-center gap-1 text-slate-500 transition hover:text-rose-600"
+                title="Đăng xuất để đổi sang tài khoản ERPNext khác"
+              >
+                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                Đăng xuất
+              </button>
+            </div>
           </div>
         </header>
 
@@ -347,7 +434,7 @@ export default function App() {
           {tab === 'invoices' && <InvoicesPage />}
           {tab === 'bank' && <BankReconPage />}
           {tab === 'budgets' && <ProjectBudgetsPage />}
-          {tab === 'debt-agent' && <DebtAgentPage />}
+          {tab === 'debt-agent' && <DebtAgentPage currentUser={authUser} />}
           {tab === 'portal' && <CustomerPortalPage initialInvoice={portalInvoice} initialToken={portalToken} />}
           {tab === 'policy' && <PolicyConfigPage />}
           {tab === 'system' && <SystemGuidePage />}

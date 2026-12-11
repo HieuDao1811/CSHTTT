@@ -221,6 +221,18 @@ class ERPSeeder:
                             print("      Updated 'Reminder Event' outcome options with 'Skipped - Payment Claimed'.")
                     except Exception as exc:
                         print(f"      Reminder Event schema sync note: {exc}")
+                elif dt_name == "Debt Policy":
+                    try:
+                        existing_dt = self.req("GET", f"/api/resource/DocType/{requests.utils.quote(dt_name, safe='')}")
+                        fields = existing_dt.get("fields") or []
+                        existing_names = {f.get("fieldname") for f in fields}
+                        missing = [f for f in schema.get("fields", []) if f.get("fieldname") not in existing_names]
+                        if missing:
+                            fields.extend(missing)
+                            self.req("PUT", f"/api/resource/DocType/{requests.utils.quote(dt_name, safe='')}", json={"fields": fields})
+                            print(f"      Updated 'Debt Policy' schema with {len(missing)} daily Cron fields.")
+                    except Exception as exc:
+                        print(f"      Debt Policy schema sync note: {exc}")
                 print(f"      DocType '{dt_name}' already exists.")
             else:
                 self.create_doc("DocType", schema)
@@ -242,6 +254,9 @@ class ERPSeeder:
                     "auto_pause_on_dispute": 1,
                     "auto_pause_on_promise": 1,
                     "auto_pause_on_payment_claim": 1,
+                    "enable_daily_cron": 1,
+                    "daily_scan_time": "07:00",
+                    "scan_timezone": "Asia/Ho_Chi_Minh",
                 },
             )
             print("      Configured Single DocType 'Debt Policy'.")
@@ -1025,12 +1040,68 @@ class ERPSeeder:
                 except Exception as e:
                     print(f"      Note creating initial Bank Transaction {row['reference_number']}: {e}")
 
+    def ensure_rbac_users(self) -> None:
+        print("[4b/10] Ensuring real ERPNext RBAC Users (nv@viettech.vn [Accounts User], ql@viettech.vn [Accounts Manager]) ...")
+        users_spec = [
+            {
+                "email": "nv@viettech.vn",
+                "first_name": "Nhan vien",
+                "last_name": "Cong no",
+                "role": "Accounts User",
+                "password": os.getenv("DEMO_STAFF_PASSWORD", "VietTech@2026"),
+            },
+            {
+                "email": "ql@viettech.vn",
+                "first_name": "Quan ly",
+                "last_name": "Cong no",
+                "role": "Accounts Manager",
+                "password": os.getenv("DEMO_MANAGER_PASSWORD", "VietTech@2026"),
+            },
+        ]
+        for spec in users_spec:
+            email = spec["email"]
+            roles_payload = [{"role": spec["role"]}]
+            if self.exists("User", email):
+                try:
+                    self.req(
+                        "PUT",
+                        f"/api/resource/User/{requests.utils.quote(email, safe='')}",
+                        json={
+                            "enabled": 1,
+                            "user_type": "System User",
+                            "roles": roles_payload,
+                            "new_password": spec["password"],
+                        },
+                    )
+                    print(f"      Verified real ERPNext User '{email}' (Role: {spec['role']}).")
+                except Exception as e:
+                    print(f"      Note updating User '{email}': {e}")
+            else:
+                try:
+                    self.create_doc(
+                        "User",
+                        {
+                            "email": email,
+                            "first_name": spec["first_name"],
+                            "last_name": spec["last_name"],
+                            "enabled": 1,
+                            "user_type": "System User",
+                            "send_welcome_email": 0,
+                            "new_password": spec["password"],
+                            "roles": roles_payload,
+                        },
+                    )
+                    print(f"      Created real ERPNext User '{email}' (Role: {spec['role']}).")
+                except Exception as e:
+                    print(f"      Note creating User '{email}': {e}")
+
     def run(self) -> None:
         self.wait_for_erpnext()
         self.login()
         self.complete_setup_wizard()
         self.ensure_api_keys()
         self.install_custom_doctypes()
+        self.ensure_rbac_users()
         accounts = self.setup_banking_and_items()
         projects = self.setup_projects_and_budgets(accounts)
         self.setup_parties()

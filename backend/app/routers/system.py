@@ -4,6 +4,11 @@ from fastapi import APIRouter
 from ..config import settings
 from ..erp_client import erp
 from ..schemas import RuntimeConfigUpdate
+from ..services.scheduler_service import (
+    configure_auto_scan_scheduler,
+    get_scheduler_status,
+    run_overdue_scan,
+)
 
 router = APIRouter(prefix="/api/system", tags=["System"])
 
@@ -44,6 +49,7 @@ def system_status():
             "active_provider": f"Google Gemini ({settings.gemini_model})" if gemini_configured else "VietTech Vietnamese Financial NLG Engine (Local Fallback)",
         },
         "auto_scan_interval_minutes": settings.auto_scan_interval_minutes,
+        "scheduler": get_scheduler_status(),
         "demo_mode": settings.demo_mode,
         "api_auth_enabled": bool((settings.api_auth_token or "").strip()),
     }
@@ -57,10 +63,17 @@ def update_runtime_config(req: RuntimeConfigUpdate):
         settings.gemini_model = req.gemini_model.strip()
     if req.auto_scan_interval_minutes is not None:
         settings.auto_scan_interval_minutes = max(0, req.auto_scan_interval_minutes)
-        from ..main import configure_auto_scan_scheduler
-
         configure_auto_scan_scheduler(settings.auto_scan_interval_minutes)
     return system_status()
+
+
+@router.post("/scheduler/run-now")
+def trigger_overdue_scan_now():
+    scan_result = run_overdue_scan(trigger="manual")
+    return {
+        "scan": scan_result,
+        "scheduler": get_scheduler_status(),
+    }
 
 
 @router.get("/mailpit/messages")
