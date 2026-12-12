@@ -91,3 +91,10 @@ class RuntimeConfigUpdate(BaseModel):
     gemini_api_key: Optional[str] = None
     gemini_model: Optional[str] = None
     auto_scan_interval_minutes: Optional[int] = None
+    imap_host: Optional[str] = None
+    imap_port: Optional[int] = None
+    imap_user: Optional[str] = None
+    imap_password: Optional[str] = None
+    imap_use_ssl: Optional[bool] = None
+    imap_folder: Optional[str] = None
+    imap_poll_interval_minutes: Optional[int] = Field(default=None, ge=0, le=1440)

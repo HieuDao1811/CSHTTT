@@ -209,6 +209,9 @@ export interface SchedulerStatus {
   next_daily_run_at: string | null
   interval_minutes: number
   next_interval_run_at: string | null
+  imap_poll_minutes?: number
+  imap_poll_active?: boolean
+  next_imap_poll_at?: string | null
   last_scan: {
     ran_at: string
     trigger: string
@@ -221,12 +224,30 @@ export interface SchedulerStatus {
   } | null
 }
 
+export interface ImapStatus {
+  configured: boolean
+  host: string
+  port: number
+  user: string
+  use_ssl: boolean
+  folder: string
+  poll_interval_minutes?: number
+  last_sync: {
+    ran_at: string
+    trigger?: string
+    processed_count: number
+    scanned_count: number
+    error_count: number
+  } | null
+}
+
 export interface SystemStatus {
   erpnext: { connected: boolean; url: string; site: string; company: string; currency: string }
   mailpit: { connected: boolean; ui_url: string; smtp: string; messages_count: number }
   ai_engine: { gemini_configured: boolean; gemini_model: string; active_provider: string }
   auto_scan_interval_minutes: number
   scheduler?: SchedulerStatus
+  imap?: ImapStatus
   demo_mode?: boolean
   api_auth_enabled?: boolean
 }

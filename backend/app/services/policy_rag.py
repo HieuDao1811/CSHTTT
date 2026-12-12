@@ -1,16 +1,25 @@
 """
-Policy & Contract Evidence RAG Store (Aligned with Slide 7: RAG Căn cứ Tài liệu)
-Provides grounded retrieval over corporate credit policies, collection escalation rules,
-and customer contract terms so the AI Agent cites verifiable policy/contract clauses
-instead of hallucinating terms. Accounting balances ALWAYS remain sourced from ERPNext.
+Dynamic Policy & Contract Evidence RAG Store backed by ERPNext Custom DocType `Debt Policy Document`.
+- Stores corporate credit policies, guardrail rules, and customer-specific contract clauses directly on ERPNext.
+- Supports live CRUD and `.txt`/`.md` policy document uploads so admins can add/edit clauses without touching code.
+- Falls back cleanly to default seed documents only when ERPNext is unreachable or empty.
+- Accounting balances ALWAYS remain sourced from ERPNext `Sales Invoice`.
 """
 
 from __future__ import annotations
 
+import json
+import logging
 import re
 import unicodedata
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
+from ..config import ROOT_DIR, settings
+from ..erp_client import ERPNextError, erp
+
+logger = logging.getLogger(__name__)
+
+_POLICY_DOC_SCHEMA_ENSURED = False
 
 POLICY_DOCUMENTS: List[Dict[str, Any]] = [
     {
@@ -100,40 +109,248 @@ def _norm(text: str) -> str:
     return re.sub(r"[^a-z0-9 ]+", " ", text.lower()).strip()
 
 
+def _split_csv_list(val: Any, upper: bool = False) -> List[str]:
+    if isinstance(val, list):
+        items = [str(x).strip() for x in val if str(x).strip()]
+    else:
+        items = [x.strip() for x in str(val or "").split(",") if x.strip()]
+    return [x.upper() for x in items] if upper else items
+
+
+def ensure_policy_document_doctype() -> bool:
+    """Create ERPNext Custom DocType `Debt Policy Document` once if not yet installed on the site."""
+    global _POLICY_DOC_SCHEMA_ENSURED
+    if _POLICY_DOC_SCHEMA_ENSURED:
+        return True
+    schema_path = (
+        ROOT_DIR
+        / "frappe_app"
+        / "debt_collection"
+        / "debt_collection"
+        / "doctype"
+        / "debt_policy_document"
+        / "debt_policy_document.json"
+    )
+    if not schema_path.exists():
+        return False
+    try:
+        try:
+            erp.get_doc("DocType", "Debt Policy Document")
+        except ERPNextError:
+            schema = json.loads(schema_path.read_text(encoding="utf-8"))
+            erp.create_doc("DocType", schema)
+            logger.info("Created ERPNext Custom DocType 'Debt Policy Document'.")
+        _POLICY_DOC_SCHEMA_ENSURED = True
+        return True
+    except Exception as exc:
+        logger.debug("Could not ensure Debt Policy Document schema: %s", exc)
+        return False
+
+
+def _normalize_erp_doc(row: Dict[str, Any]) -> Dict[str, Any]:
+    doc_code = str(row.get("doc_code") or row.get("name") or row.get("doc_id") or "").strip()
+    return {
+        "doc_id": doc_code,
+        "doc_code": doc_code,
+        "title": str(row.get("title") or "").strip(),
+        "category": str(row.get("category") or "policy").strip().lower(),
+        "enabled": int(row.get("enabled", 1) or 0),
+        "customer": str(row.get("customer") or "").strip(),
+        "tones": _split_csv_list(row.get("tones") or "SOFT,FIRM,WARNING,ESCALATED", upper=True),
+        "keywords": [_norm(k) for k in _split_csv_list(row.get("keywords") or "") if _norm(k)],
+        "keywords_raw": ", ".join(_split_csv_list(row.get("keywords") or "")),
+        "excerpt": str(row.get("excerpt") or "").strip(),
+        "source_filename": str(row.get("source_filename") or "").strip(),
+        "source": "ERPNext DocType (Debt Policy Document)",
+        "erpnext_url": f"{settings.erpnext_url}/app/debt-policy-document/{doc_code}",
+    }
+
+
+def list_policy_documents(include_disabled: bool = False) -> List[Dict[str, Any]]:
+    """Load live Policy & Contract RAG documents from ERPNext; falls back to defaults if unavailable."""
+    try:
+        rows = erp.get_all(
+            "Debt Policy Document",
+            fields=[
+                "name",
+                "doc_code",
+                "title",
+                "category",
+                "enabled",
+                "customer",
+                "tones",
+                "keywords",
+                "excerpt",
+                "source_filename",
+            ],
+            order_by="modified desc",
+            limit=200,
+        )
+        if rows:
+            docs = [_normalize_erp_doc(r) for r in rows]
+            if not include_disabled:
+                docs = [d for d in docs if d["enabled"]]
+            return docs
+    except Exception:
+        pass
+
+    return [
+        {
+            **d,
+            "doc_code": d["doc_id"],
+            "enabled": 1,
+            "customer": "",
+            "keywords_raw": ", ".join(d["keywords"]),
+            "source_filename": "",
+            "source": "Built-in Default Policy (Fallback)",
+            "erpnext_url": f"{settings.erpnext_url}/app/debt-policy-document",
+        }
+        for d in POLICY_DOCUMENTS
+    ]
+
+
+def upsert_policy_document(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Create or update a dynamic Policy / Contract RAG document directly in ERPNext."""
+    ensure_policy_document_doctype()
+    doc_code = str(payload.get("doc_code") or "").strip()
+    if not doc_code:
+        raise ValueError("Mã tài liệu (doc_code) không được để trống.")
+    title = str(payload.get("title") or "").strip()
+    excerpt = str(payload.get("excerpt") or "").strip()
+    if not title or not excerpt:
+        raise ValueError("Tiêu đề và nội dung điều khoản không được để trống.")
+
+    tones_csv = ",".join(_split_csv_list(payload.get("tones") or "SOFT,FIRM,WARNING,ESCALATED", upper=True))
+    keywords_csv = ", ".join(_split_csv_list(payload.get("keywords") or ""))
+    erp_payload: Dict[str, Any] = {
+        "doc_code": doc_code,
+        "title": title,
+        "category": str(payload.get("category") or "policy").strip().lower(),
+        "enabled": 1 if int(payload.get("enabled", 1) or 0) else 0,
+        "tones": tones_csv,
+        "keywords": keywords_csv,
+        "excerpt": excerpt,
+    }
+    customer = str(payload.get("customer") or "").strip()
+    if customer:
+        erp_payload["customer"] = customer
+    else:
+        erp_payload["customer"] = ""
+    if payload.get("source_filename"):
+        erp_payload["source_filename"] = str(payload["source_filename"]).strip()
+
+    existing = erp.get_list("Debt Policy Document", filters={"doc_code": doc_code}, fields=["name"])
+    if existing:
+        doc = erp.update_doc("Debt Policy Document", existing[0]["name"], erp_payload)
+    else:
+        doc = erp.create_doc("Debt Policy Document", erp_payload)
+    return _normalize_erp_doc(doc)
+
+
+def delete_policy_document(doc_code: str) -> Dict[str, Any]:
+    clean_code = (doc_code or "").strip()
+    if not clean_code:
+        raise ValueError("Thiếu mã tài liệu cần xóa.")
+    erp.delete_doc("Debt Policy Document", clean_code)
+    return {"deleted": True, "doc_code": clean_code}
+
+
+def import_policy_document_from_file(
+    filename: str,
+    raw_bytes: bytes,
+    doc_code: str,
+    title: str,
+    category: str = "policy",
+    tones: str = "SOFT,FIRM,WARNING,ESCALATED",
+    keywords: str = "",
+    customer: str = "",
+) -> Dict[str, Any]:
+    """Import a real `.txt` or `.md` policy/contract document into ERPNext `Debt Policy Document`."""
+    lower = (filename or "").strip().lower()
+    if not (lower.endswith(".txt") or lower.endswith(".md")):
+        raise ValueError("Chỉ hỗ trợ tải lên tài liệu chính sách/hợp đồng dạng .txt hoặc .md.")
+    if not raw_bytes:
+        raise ValueError("File tài liệu rỗng.")
+    if len(raw_bytes) > 2 * 1024 * 1024:
+        raise ValueError("File tài liệu vượt quá giới hạn 2MB.")
+    text = raw_bytes.decode("utf-8-sig").strip()
+    if not text:
+        raise ValueError("Nội dung file tài liệu không có chữ.")
+
+    # Auto-derive simple keywords from title/content if user left keywords blank
+    effective_keywords = keywords.strip()
+    if not effective_keywords:
+        words = [w for w in _norm(title).split() if len(w) >= 3]
+        effective_keywords = ", ".join(dict.fromkeys(words[:8]))
+
+    return upsert_policy_document({
+        "doc_code": doc_code,
+        "title": title,
+        "category": category,
+        "enabled": 1,
+        "customer": customer,
+        "tones": tones,
+        "keywords": effective_keywords,
+        "excerpt": text[:6000],
+        "source_filename": filename,
+    })
+
+
 def retrieve_policy_citations(
     customer: str,
     tone_level: str,
     overdue_days: int,
     is_partial: bool = False,
     top_k: int = 3,
+    documents: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
-    """Retrieve top-k relevant policy & contract chunks as grounded RAG citations."""
+    """Retrieve top-k relevant policy & contract chunks dynamically from ERPNext `Debt Policy Document`."""
+    docs = documents if documents is not None else list_policy_documents(include_disabled=False)
+    cust_norm = _norm(customer)
     query_terms = _norm(f"{customer} {tone_level} {'partial thanh toan mot phan' if is_partial else ''}")
     scored = []
-    for doc in POLICY_DOCUMENTS:
+
+    for doc in docs:
+        if int(doc.get("enabled", 1)) == 0:
+            continue
         score = 0
-        if tone_level in doc["tones"]:
+        doc_tones = _split_csv_list(doc.get("tones") or [], upper=True)
+        doc_keywords = [_norm(k) for k in _split_csv_list(doc.get("keywords") or []) if _norm(k)]
+        doc_customer = _norm(doc.get("customer") or "")
+
+        # Exact customer link match (highest priority for customer-specific contract clauses)
+        if doc_customer:
+            if doc_customer == cust_norm or doc_customer in cust_norm or cust_norm in doc_customer:
+                score += 60
+            else:
+                # Contract explicitly bound to a DIFFERENT customer should not leak into this customer's draft
+                continue
+
+        if tone_level.upper() in doc_tones:
             score += 45
-        for kw in doc["keywords"]:
-            if kw in query_terms:
+        for kw in doc_keywords:
+            if kw and kw in query_terms:
                 score += 25
-        if doc["category"] == "contract" and any(w in _norm(customer) for w in doc["keywords"] if len(w) > 4):
-            score += 40
-        if overdue_days >= 60 and "60 ngay" in doc["keywords"]:
+        if doc.get("category") == "contract" and not doc_customer:
+            if any(w in cust_norm for w in doc_keywords if len(w) > 4):
+                score += 40
+        if overdue_days >= 60 and "60 ngay" in doc_keywords:
             score += 30
-        elif overdue_days >= 31 and "31-60 ngay" in doc["keywords"]:
+        elif overdue_days >= 31 and "31-60 ngay" in doc_keywords:
             score += 25
+
         if score > 0:
             scored.append((score, doc))
 
     scored.sort(key=lambda x: x[0], reverse=True)
     return [
         {
-            "doc_id": d["doc_id"],
+            "doc_id": d.get("doc_id") or d.get("doc_code"),
             "title": d["title"],
             "category": d["category"],
             "excerpt": d["excerpt"],
             "relevance_score": min(99, s),
+            "source": d.get("source") or "ERPNext DocType (Debt Policy Document)",
         }
         for s, d in scored[:top_k]
     ]

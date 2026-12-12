@@ -121,6 +121,21 @@ export const api = {
   getReconRules: () => request<{ rules: any[] }>('/api/policy/reconciliation-rules'),
   upsertReconRule: (payload: any) =>
     request<any>('/api/policy/reconciliation-rules', { method: 'POST', body: JSON.stringify(payload) }),
+  getPolicyDocuments: () => request<{ documents: any[] }>('/api/policy/documents'),
+  upsertPolicyDocument: (payload: any) =>
+    request<{ document: any; documents: any[] }>('/api/policy/documents', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  uploadPolicyDocument: (fd: FormData) =>
+    request<{ document: any; documents: any[] }>('/api/policy/documents/upload', {
+      method: 'POST',
+      body: fd,
+    }),
+  deletePolicyDocument: (docCode: string) =>
+    request<{ deleted: boolean; documents: any[] }>(`/api/policy/documents/${encodeURIComponent(docCode)}`, {
+      method: 'DELETE',
+    }),
 
   portalCustomers: () => request<{ customers: any[] }>('/api/portal/customers'),
   portalCustomer: (customer: string) => request<any>(`/api/portal/customer/${encodeURIComponent(customer)}`),
@@ -176,5 +191,7 @@ export const api = {
     request<{ scan: any; scheduler: import('../types').SchedulerStatus }>('/api/system/scheduler/run-now', {
       method: 'POST',
     }),
+  syncImapReplies: (limit = 20) =>
+    request<any>(`/api/system/imap/sync?limit=${limit}`, { method: 'POST' }),
   getMailpitMessages: () => request<{ total: number; messages: any[] }>('/api/system/mailpit/messages'),
 }

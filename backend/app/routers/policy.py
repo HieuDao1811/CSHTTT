@@ -1,6 +1,6 @@
 import re
 from typing import Literal, Optional
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from ..erp_client import ERPNextError
@@ -9,6 +9,12 @@ from ..services.policy_config import (
     get_reconciliation_rules,
     update_debt_policy,
     upsert_reconciliation_rule,
+)
+from ..services.policy_rag import (
+    delete_policy_document,
+    import_policy_document_from_file,
+    list_policy_documents,
+    upsert_policy_document,
 )
 from ..services.scheduler_service import (
     parse_scan_time,
@@ -110,6 +116,17 @@ def api_update_debt_policy(req: DebtPolicyUpdate):
         raise HTTPException(status_code=status_code, detail=detail)
 
 
+class PolicyDocumentPayload(BaseModel):
+    doc_code: str = Field(min_length=2, max_length=80)
+    title: str = Field(min_length=3, max_length=240)
+    category: Literal["policy", "contract", "guardrail"] = "policy"
+    enabled: int = Field(default=1, ge=0, le=1)
+    customer: str = ""
+    tones: str = "SOFT,FIRM,WARNING,ESCALATED"
+    keywords: str = ""
+    excerpt: str = Field(min_length=10, max_length=6000)
+
+
 @router.get("/reconciliation-rules")
 def api_list_recon_rules():
     return {"rules": get_reconciliation_rules()}
@@ -122,3 +139,59 @@ def api_upsert_recon_rule(req: ReconRulePayload):
         return {"rule": doc, "rules": get_reconciliation_rules()}
     except ERPNextError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+
+@router.get("/documents")
+def api_list_policy_documents(include_disabled: bool = True):
+    return {"documents": list_policy_documents(include_disabled=include_disabled)}
+
+
+@router.post("/documents")
+def api_upsert_policy_document(req: PolicyDocumentPayload):
+    try:
+        doc = upsert_policy_document(req.model_dump())
+        return {"document": doc, "documents": list_policy_documents(include_disabled=True)}
+    except (ERPNextError, ValueError) as exc:
+        status_code = exc.status_code if isinstance(exc, ERPNextError) else 400
+        detail = exc.message if isinstance(exc, ERPNextError) else str(exc)
+        raise HTTPException(status_code=status_code, detail=detail)
+
+
+@router.post("/documents/upload")
+async def api_upload_policy_document(
+    file: UploadFile = File(...),
+    doc_code: str = Form(...),
+    title: str = Form(...),
+    category: str = Form(default="policy"),
+    tones: str = Form(default="SOFT,FIRM,WARNING,ESCALATED"),
+    keywords: str = Form(default=""),
+    customer: str = Form(default=""),
+):
+    try:
+        raw = await file.read()
+        doc = import_policy_document_from_file(
+            filename=file.filename or "policy.txt",
+            raw_bytes=raw,
+            doc_code=doc_code,
+            title=title,
+            category=category,
+            tones=tones,
+            keywords=keywords,
+            customer=customer,
+        )
+        return {"document": doc, "documents": list_policy_documents(include_disabled=True)}
+    except (ERPNextError, UnicodeDecodeError, ValueError) as exc:
+        status_code = exc.status_code if isinstance(exc, ERPNextError) else 400
+        detail = exc.message if isinstance(exc, ERPNextError) else str(exc)
+        raise HTTPException(status_code=status_code, detail=detail)
+
+
+@router.delete("/documents/{doc_code}")
+def api_delete_policy_document(doc_code: str):
+    try:
+        res = delete_policy_document(doc_code)
+        return {**res, "documents": list_policy_documents(include_disabled=True)}
+    except (ERPNextError, ValueError) as exc:
+        status_code = exc.status_code if isinstance(exc, ERPNextError) else 400
+        detail = exc.message if isinstance(exc, ERPNextError) else str(exc)
+        raise HTTPException(status_code=status_code, detail=detail)

@@ -192,6 +192,11 @@ class ERPNextClient:
         encoded_name = urllib.parse.quote(name, safe="")
         return self._request("PUT", f"/api/resource/{encoded_dt}/{encoded_name}", json=payload)
 
+    def delete_doc(self, doctype: str, name: str) -> Any:
+        encoded_dt = urllib.parse.quote(doctype, safe="")
+        encoded_name = urllib.parse.quote(name, safe="")
+        return self._request("DELETE", f"/api/resource/{encoded_dt}/{encoded_name}")
+
     def call_method(self, method_path: str, payload: Optional[Dict[str, Any]] = None) -> Any:
         return self._request("POST", f"/api/method/{method_path}", json=payload or {})
 

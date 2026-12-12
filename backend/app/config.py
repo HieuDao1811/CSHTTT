@@ -30,6 +30,15 @@ class Settings(BaseSettings):
     smtp_from_email: str = "ketoan@viettech.vn"
     smtp_from_name: str = "Phòng Kế toán & Công nợ - VietTech Solutions"
 
+    # Real IMAP Inbound Email Reply Pull (e.g. imap.gmail.com:993 with App Password)
+    imap_host: str = ""
+    imap_port: int = 993
+    imap_user: str = ""
+    imap_password: str = ""
+    imap_use_ssl: bool = True
+    imap_folder: str = "INBOX"
+    imap_poll_interval_minutes: int = 2  # Auto background IMAP poll interval (0 = manual only)
+
     portal_base_url: str = "http://localhost:5173"
     mailpit_url: str = "http://localhost:8025"
 

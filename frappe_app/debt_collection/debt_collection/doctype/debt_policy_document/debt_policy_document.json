@@ -1,0 +1,110 @@
+{
+  "doctype": "DocType",
+  "name": "Debt Policy Document",
+  "module": "Accounts",
+  "custom": 1,
+  "istable": 0,
+  "autoname": "field:doc_code",
+  "naming_rule": "By fieldname",
+  "engine": "InnoDB",
+  "track_changes": 1,
+  "title_field": "title",
+  "search_fields": "doc_code,title,category,customer",
+  "fields": [
+    {
+      "fieldname": "doc_code",
+      "fieldtype": "Data",
+      "label": "Document Code",
+      "reqd": 1,
+      "unique": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "title",
+      "fieldtype": "Data",
+      "label": "Title",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "category",
+      "fieldtype": "Select",
+      "label": "Category",
+      "options": "policy\ncontract\nguardrail",
+      "default": "policy",
+      "reqd": 1,
+      "in_list_view": 1,
+      "in_standard_filter": 1
+    },
+    {
+      "fieldname": "enabled",
+      "fieldtype": "Check",
+      "label": "Enabled",
+      "default": "1",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "col_break_1",
+      "fieldtype": "Column Break"
+    },
+    {
+      "fieldname": "customer",
+      "fieldtype": "Link",
+      "label": "Specific Customer (Optional)",
+      "options": "Customer",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "tones",
+      "fieldtype": "Data",
+      "label": "Applicable Tones (CSV)",
+      "default": "SOFT,FIRM,WARNING,ESCALATED",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "keywords",
+      "fieldtype": "Small Text",
+      "label": "Keywords (Comma Separated)"
+    },
+    {
+      "fieldname": "sec_content",
+      "fieldtype": "Section Break",
+      "label": "Policy / Contract Clause Content"
+    },
+    {
+      "fieldname": "excerpt",
+      "fieldtype": "Long Text",
+      "label": "Clause Excerpt / Content",
+      "reqd": 1
+    },
+    {
+      "fieldname": "source_filename",
+      "fieldtype": "Data",
+      "label": "Source Filename (if uploaded)",
+      "read_only": 1
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "write": 1,
+      "create": 1,
+      "delete": 1
+    },
+    {
+      "role": "Accounts Manager",
+      "read": 1,
+      "write": 1,
+      "create": 1,
+      "delete": 1
+    },
+    {
+      "role": "Accounts User",
+      "read": 1,
+      "write": 0,
+      "create": 0,
+      "delete": 0
+    }
+  ]
+}

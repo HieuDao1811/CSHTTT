@@ -1,11 +1,13 @@
 import requests
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 
 from ..config import settings
 from ..erp_client import erp
 from ..schemas import RuntimeConfigUpdate
+from ..services.imap_inbox import get_imap_status, sync_imap_replies
 from ..services.scheduler_service import (
     configure_auto_scan_scheduler,
+    configure_imap_poll_scheduler,
     get_scheduler_status,
     run_overdue_scan,
 )
@@ -50,6 +52,7 @@ def system_status():
         },
         "auto_scan_interval_minutes": settings.auto_scan_interval_minutes,
         "scheduler": get_scheduler_status(),
+        "imap": get_imap_status(),
         "demo_mode": settings.demo_mode,
         "api_auth_enabled": bool((settings.api_auth_token or "").strip()),
     }
@@ -64,7 +67,35 @@ def update_runtime_config(req: RuntimeConfigUpdate):
     if req.auto_scan_interval_minutes is not None:
         settings.auto_scan_interval_minutes = max(0, req.auto_scan_interval_minutes)
         configure_auto_scan_scheduler(settings.auto_scan_interval_minutes)
+    if req.imap_host is not None:
+        settings.imap_host = req.imap_host.strip()
+    if req.imap_port is not None and req.imap_port > 0:
+        settings.imap_port = int(req.imap_port)
+    if req.imap_user is not None:
+        settings.imap_user = req.imap_user.strip()
+    if req.imap_password is not None and req.imap_password.strip():
+        settings.imap_password = req.imap_password.strip()
+    if req.imap_use_ssl is not None:
+        settings.imap_use_ssl = bool(req.imap_use_ssl)
+    if req.imap_folder is not None and req.imap_folder.strip():
+        settings.imap_folder = req.imap_folder.strip()
+    if req.imap_poll_interval_minutes is not None:
+        settings.imap_poll_interval_minutes = max(0, int(req.imap_poll_interval_minutes))
+    if any(
+        x is not None
+        for x in (req.imap_host, req.imap_user, req.imap_password, req.imap_poll_interval_minutes)
+    ):
+        configure_imap_poll_scheduler(settings.imap_poll_interval_minutes)
     return system_status()
+
+
+@router.post("/imap/sync")
+def trigger_imap_reply_sync(limit: int = 20):
+    try:
+        res = sync_imap_replies(limit=limit)
+        return {**res, "imap": get_imap_status()}
+    except (ValueError, RuntimeError, Exception) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @router.post("/scheduler/run-now")

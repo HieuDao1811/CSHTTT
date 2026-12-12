@@ -202,6 +202,7 @@ class ERPSeeder:
             base_dt / "debt_follow_up" / "debt_follow_up.json",
             base_dt / "debt_policy" / "debt_policy.json",
             base_dt / "reconciliation_rule" / "reconciliation_rule.json",
+            base_dt / "debt_policy_document" / "debt_policy_document.json",
         ]
         for path in doctype_files:
             schema = json.loads(path.read_text(encoding="utf-8"))
@@ -303,6 +304,30 @@ class ERPSeeder:
             if not self.exists("Reconciliation Rule", rule["rule_name"]):
                 self.create_doc("Reconciliation Rule", rule)
                 print(f"      Created Reconciliation Rule: {rule['rule_name']}")
+
+        # Seed default Debt Policy Documents (Dynamic RAG Store on ERPNext)
+        sys.path.insert(0, str(ROOT_DIR / "backend"))
+        try:
+            from app.services.policy_rag import POLICY_DOCUMENTS
+
+            for pdoc in POLICY_DOCUMENTS:
+                code = pdoc["doc_id"]
+                if not self.exists("Debt Policy Document", code):
+                    self.create_doc(
+                        "Debt Policy Document",
+                        {
+                            "doc_code": code,
+                            "title": pdoc["title"],
+                            "category": pdoc["category"],
+                            "enabled": 1,
+                            "tones": ",".join(pdoc["tones"]),
+                            "keywords": ", ".join(pdoc["keywords"]),
+                            "excerpt": pdoc["excerpt"],
+                        },
+                    )
+                    print(f"      Created Debt Policy Document: {code}")
+        except Exception as exc:
+            print(f"      Debt Policy Document seed note: {exc}")
 
     def setup_banking_and_items(self) -> Dict[str, str]:
         print("[5/10] Configuring Bank Account (Vietcombank VND), Payment Terms & Items ...")

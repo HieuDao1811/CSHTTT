@@ -21,12 +21,14 @@ from apscheduler.triggers.cron import CronTrigger
 from ..config import settings
 from ..erp_client import erp
 from .ai_agent import sync_overdue_follow_ups
+from .imap_inbox import is_imap_configured, sync_imap_replies
 from .policy_config import DEFAULT_DEBT_POLICY, get_debt_policy
 
 logger = logging.getLogger(__name__)
 
 DAILY_CRON_JOB_ID = "debt_daily_cron_scan"
 INTERVAL_JOB_ID = "debt_overdue_scan"
+IMAP_POLL_JOB_ID = "debt_imap_reply_poll"
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 scheduler = BackgroundScheduler()
@@ -38,6 +40,7 @@ _RUNTIME_STATE: Dict[str, Any] = {
     "daily_scan_time": str(DEFAULT_DEBT_POLICY["daily_scan_time"]),
     "scan_timezone": str(DEFAULT_DEBT_POLICY["scan_timezone"]),
     "interval_minutes": int(settings.auto_scan_interval_minutes),
+    "imap_poll_minutes": int(settings.imap_poll_interval_minutes),
     "last_scan": None,
 }
 
@@ -224,14 +227,50 @@ def sync_scheduler_from_policy(policy: Optional[Dict[str, Any]] = None) -> Dict[
     return get_scheduler_status()
 
 
+def _run_background_imap_poll() -> None:
+    if not is_imap_configured():
+        return
+    try:
+        res = sync_imap_replies(limit=20, trigger="poll")
+        if res.get("processed_count"):
+            logger.info("[Scheduler/IMAP] Synced %d inbound customer replies", res["processed_count"])
+    except Exception as exc:
+        logger.warning("[Scheduler/IMAP] Background IMAP poll error: %s", exc)
+
+
+def configure_imap_poll_scheduler(interval_minutes: int) -> None:
+    """Start, update, or remove the background periodic IMAP inbound reply poll job."""
+    interval = max(0, int(interval_minutes))
+    with _STATE_LOCK:
+        _RUNTIME_STATE["imap_poll_minutes"] = interval
+
+    if interval > 0 and is_imap_configured():
+        scheduler.add_job(
+            _run_background_imap_poll,
+            "interval",
+            minutes=interval,
+            id=IMAP_POLL_JOB_ID,
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+        )
+        _ensure_scheduler_running()
+        logger.info("[Scheduler/IMAP] Background IMAP reply polling enabled every %d minutes", interval)
+    else:
+        if scheduler.get_job(IMAP_POLL_JOB_ID):
+            scheduler.remove_job(IMAP_POLL_JOB_ID)
+            logger.info("[Scheduler/IMAP] Background IMAP reply polling disabled")
+
+
 def start_scheduler() -> Dict[str, Any]:
-    """Initialize both the persistent daily Cron job and optional interval job on app startup."""
+    """Initialize persistent daily Cron, optional interval scan, and background IMAP polling."""
     try:
         sync_scheduler_from_policy()
     except Exception as exc:
         logger.warning("[Scheduler] Falling back to default daily Cron (07:00): %s", exc)
         configure_daily_cron_scheduler(enabled=True, daily_scan_time="07:00", scan_timezone="Asia/Ho_Chi_Minh")
     configure_auto_scan_scheduler(settings.auto_scan_interval_minutes)
+    configure_imap_poll_scheduler(settings.imap_poll_interval_minutes)
     return get_scheduler_status()
 
 
@@ -243,6 +282,7 @@ def shutdown_scheduler() -> None:
 def get_scheduler_status() -> Dict[str, Any]:
     daily_job = scheduler.get_job(DAILY_CRON_JOB_ID)
     interval_job = scheduler.get_job(INTERVAL_JOB_ID)
+    imap_job = scheduler.get_job(IMAP_POLL_JOB_ID)
     with _STATE_LOCK:
         state_copy = dict(_RUNTIME_STATE)
 
@@ -257,6 +297,11 @@ def get_scheduler_status() -> Dict[str, Any]:
         "interval_minutes": state_copy["interval_minutes"],
         "next_interval_run_at": (
             interval_job.next_run_time.isoformat() if interval_job and interval_job.next_run_time else None
+        ),
+        "imap_poll_minutes": state_copy["imap_poll_minutes"],
+        "imap_poll_active": bool(imap_job),
+        "next_imap_poll_at": (
+            imap_job.next_run_time.isoformat() if imap_job and imap_job.next_run_time else None
         ),
         "last_scan": state_copy["last_scan"],
     }

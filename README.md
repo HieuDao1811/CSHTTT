@@ -8,11 +8,12 @@ Nền tảng quản trị tài chính và thu hồi công nợ tự động tíc
 
 - **Frappe / ERPNext v15 (Docker Stack · `http://localhost:8080`)**:
   - Lưu trữ toàn bộ chứng từ kế toán chuẩn (`Company` VND, `Customer`, `Supplier`, `Sales Invoice` kèm `Payment Schedule`, `Purchase Invoice`, `Payment Entry`, `Bank Account`, `Bank Transaction`, `Project`, `Cost Center`, `Budget`).
-  - Cài đặt **4 Custom DocTypes mở rộng** ngay trong ERPNext (`frappe_app/debt_collection/` — khớp 100% sơ đồ DocType 4 tầng):
+  - Cài đặt **5 Custom DocTypes mở rộng** ngay trong ERPNext (`frappe_app/debt_collection/` — khớp 100% sơ đồ DocType):
     - `Debt Follow Up`: `customer`, `invoice`, `status` (gồm `Pending Approval`), `assigned_to`, `promise_date`, `dispute_reason`, `credit_score`, `risk_tier`, `recommended_tone`, `overdue_days`, `outstanding_amount`, `reminder_events`.
     - `Reminder Event` (Child Table): `tone_level`, `subject`, `draft_body`, `ai_rationale`, `ai_provider`, `approved_by`, `approved_at`, `checked_at`, `balance_at_check`, `send_key`, `sent_at`, `outcome` (gồm `Pending Approval`, `Rejected`).
     - `Debt Policy` (**Single DocType**): Cấu hình chung toàn công ty (`aging_buckets`, `reminder_cooldown`, `enable_ai_draft`, `llm_model`, ngưỡng quá hạn SOFT/FIRM/WARNING, công tắc Guardrails, và **lịch Cron quét tuổi nợ hằng ngày**: `enable_daily_cron`, `daily_scan_time`, `scan_timezone`, `last_auto_scan_at`, `last_auto_scan_summary`).
     - `Reconciliation Rule`: Quy tắc đối soát ngân hàng (`regex_pattern`, `min_confidence`, `tolerance_amount`, `auto_submit`) điều khiển tự động đối soát hàng loạt theo chính sách.
+    - `Debt Policy Document`: Kho tài liệu chính sách & hợp đồng RAG động (`doc_code`, `title`, `category`, `customer`, `tones`, `keywords`, `excerpt`, hỗ trợ upload file `.txt`/`.md`) để AI trích dẫn có căn cứ và cô lập hợp đồng riêng theo từng khách hàng.
   - **Cổng Khách hàng 2 chiều (Customer Self-Service Portal)**: Mỗi email nhắc nợ gửi tới Mailpit chứa nút bấm trực tiếp (`http://localhost:5173/?portal=<invoice>`) giúp khách hàng tra cứu hóa đơn, sao chép cú pháp chuyển khoản Vietcombank và gửi phản hồi (*Báo đã chuyển khoản / Hẹn ngày trả / Khiếu nại tranh chấp*) đồng bộ ngược về ERPNext `Debt Follow Up` và tự kích hoạt Guardrail AI!
   - **Xuất Báo cáo Quản lý (CSV chuẩn Excel UTF-8 BOM)**: Xuất trực tiếp Báo cáo Tuổi nợ AR Aging, Nhật ký Thu hồi Công nợ AI và Báo cáo Ngân sách Dự án.
   - **Kiểm thử tự động (`pytest` + `verify_e2e.py`)**: Chạy `backend\.venv\Scripts\pytest.exe -v backend\tests`.
@@ -32,6 +33,7 @@ Nền tảng quản trị tài chính và thu hồi công nợ tự động tíc
     - **Cấp 1 (`Accounts User` — Maker):** Lập bản nháp AI và gửi yêu cầu phê duyệt (`Pending Approval`), bị chặn `403 Forbidden` nếu thử tự gửi email hoặc từ chối duyệt.
     - **Cấp 2 (`Accounts Manager` / `System Manager` — Checker):** Phê duyệt & Gửi Email (lưu đúng tài khoản `User` thật vào `Reminder Event`) hoặc Từ chối trả về `Draft Ready` kèm lý do.
   - **Lịch Cron Quét Tuổi nợ Định kỳ (APScheduler `CronTrigger` ↔ ERPNext `Debt Policy`)**: Tự chạy cố định hằng ngày (mặc định `07:00` múi giờ `Asia/Ho_Chi_Minh`), lưu bền cấu hình & kết quả lần quét gần nhất lên `Debt Policy`, hỗ trợ bấm chạy quét ngay (`POST /api/system/scheduler/run-now`).
+  - **Đọc Email Phản hồi Khách hàng qua IMAP thật & Chạy ngầm định kỳ (`POST /api/system/imap/sync` + `APScheduler`)**: Kết nối hộp thư IMAP SSL thật của công ty (VD: `imap.gmail.com:993` + Gmail App Password), **tự động chạy ngầm định kỳ** (mặc định mỗi `2` phút qua `IMAP_POLL_INTERVAL_MINUTES=2`, chỉnh trực tiếp trên giao diện hoặc đặt `0` để tắt, có khóa chống chồng lấn), kéo email khách hàng Reply theo mã hóa đơn, tự phân loại (*Tranh chấp / Hẹn ngày trả / Báo đã chuyển khoản*), ghi trực tiếp vào Frappe Core DocType `Communication` + `Reminder Event` (`outcome='Replied'`, chống trùng theo `Message-ID`) và tự kích hoạt Guardrail tạm dừng nhắc nợ.
   - **Kiểm soát An toàn trước khi Gửi (Guardrails & Human-in-the-Loop)**:
     - Tự động tạm dừng nếu hóa đơn đang **Tranh chấp (`dispute_reason`)** hoặc còn hạn **Cam kết thanh toán (`promise_date`)**.
     - **Kiểm tra số dư trực tiếp (`checked_at`, `balance_at_check`)** ngay trước khi gửi SMTP: nếu khách vừa thanh toán/đối soát (`outstanding_amount == 0`), hệ thống lập tức hủy gửi (`Skipped - Paid`) và đóng hồ sơ!

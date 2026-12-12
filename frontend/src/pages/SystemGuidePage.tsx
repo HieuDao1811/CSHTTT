@@ -23,6 +23,13 @@ export default function SystemGuidePage() {
   const [geminiKey, setGeminiKey] = useState('')
   const [geminiModel, setGeminiModel] = useState('gemini-4-hydrogen')
   const [autoScanInterval, setAutoScanInterval] = useState('0')
+  const [imapHost, setImapHost] = useState('')
+  const [imapPort, setImapPort] = useState('993')
+  const [imapUser, setImapUser] = useState('')
+  const [imapPassword, setImapPassword] = useState('')
+  const [imapFolder, setImapFolder] = useState('INBOX')
+  const [imapPollMinutes, setImapPollMinutes] = useState('2')
+  const [syncingImap, setSyncingImap] = useState(false)
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
   const [loading, setLoading] = useState(false)
   const [scanningNow, setScanningNow] = useState(false)
@@ -34,6 +41,13 @@ export default function SystemGuidePage() {
       setStatus(st)
       setGeminiModel(st.ai_engine.gemini_model)
       setAutoScanInterval(String(st.auto_scan_interval_minutes ?? 0))
+      if (st.imap) {
+        setImapHost(st.imap.host || '')
+        setImapPort(String(st.imap.port || 993))
+        setImapUser(st.imap.user || '')
+        setImapFolder(st.imap.folder || 'INBOX')
+        setImapPollMinutes(String(st.imap.poll_interval_minutes ?? st.scheduler?.imap_poll_minutes ?? 2))
+      }
       setMessages(mp.messages || [])
     } catch (e: any) {
       setNotice({ type: 'err', text: `Lỗi kiểm tra hệ thống: ${e.message}` })
@@ -79,6 +93,52 @@ export default function SystemGuidePage() {
       setNotice({ type: 'err', text: `Lỗi chạy quét tuổi nợ: ${err.message}` })
     } finally {
       setScanningNow(false)
+    }
+  }
+
+  const handleSaveImapConfig = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setNotice(null)
+    try {
+      const pollMinutes = Math.max(0, Number(imapPollMinutes) || 0)
+      const updated = await api.updateSystemConfig({
+        imap_host: imapHost.trim(),
+        imap_port: Number(imapPort) || 993,
+        imap_user: imapUser.trim(),
+        imap_password: imapPassword || undefined,
+        imap_folder: imapFolder.trim() || 'INBOX',
+        imap_poll_interval_minutes: pollMinutes,
+      })
+      setStatus(updated)
+      setImapPassword('')
+      const pollText = updated.scheduler?.imap_poll_active
+        ? `Đang tự kéo ngầm mỗi ${updated.scheduler.imap_poll_minutes} phút`
+        : 'Chế độ kéo thủ công (chu kỳ chạy ngầm = 0)'
+      setNotice({
+        type: 'ok',
+        text: updated.imap?.configured
+          ? `Đã lưu cấu hình IMAP thật (${updated.imap.host}:${updated.imap.port} · ${updated.imap.user}). ${pollText}.`
+          : 'Đã cập nhật thông số IMAP (cần điền đủ Host, Email và App Password để kích hoạt kết nối và chạy ngầm).',
+      })
+    } catch (err: any) {
+      setNotice({ type: 'err', text: `Lỗi lưu cấu hình IMAP: ${err.message}` })
+    }
+  }
+
+  const handleSyncImapNow = async () => {
+    setSyncingImap(true)
+    setNotice(null)
+    try {
+      const res = await api.syncImapReplies(20)
+      setStatus((prev) => (prev ? { ...prev, imap: res.imap } : prev))
+      setNotice({
+        type: 'ok',
+        text: `Kéo Email IMAP thành công (${res.host}/${res.folder}): quét ${res.scanned_count} thư chưa đọc, gắn ${res.processed_count} phản hồi vào ERPNext Communication & Debt Follow Up (bỏ qua ${res.skipped_count}).`,
+      })
+    } catch (err: any) {
+      setNotice({ type: 'err', text: `Lỗi kéo Email IMAP: ${err.message}` })
+    } finally {
+      setSyncingImap(false)
     }
   }
 
@@ -242,6 +302,151 @@ export default function SystemGuidePage() {
           </div>
         </div>
       </section>
+
+      {/* Real IMAP Inbound Email Reply Panel */}
+      <form onSubmit={handleSaveImapConfig} className="surface-card border-l-4 border-l-sky-500 p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-50 text-sky-700">
+              <Mail className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                Đọc Email Phản hồi Khách hàng qua IMAP thật (IMAP → ERPNext Communication &amp; Debt Follow Up)
+              </h2>
+              <p className="text-xs text-slate-500">
+                Kết nối hộp thư thật của công ty (VD: <code className="font-mono">imap.gmail.com:993</code> + Gmail App Password) để hệ thống <strong>tự động chạy ngầm định kỳ</strong> kéo email khách hàng Reply, phân loại Tranh chấp / Hẹn trả / Báo đã CK và ghi vào ERPNext.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                status?.imap?.configured ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+              }`}
+            >
+              {status?.imap?.configured ? `Đã cấu hình (${status.imap.host})` : 'Chưa cấu hình IMAP'}
+            </span>
+            {status?.scheduler?.imap_poll_active ? (
+              <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-[11px] font-bold text-sky-800">
+                Tự kéo ngầm mỗi {status.scheduler.imap_poll_minutes} phút
+              </span>
+            ) : (
+              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">
+                Chạy ngầm: Đang chờ cấu hình / Tắt
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={handleSyncImapNow}
+              disabled={syncingImap || !status?.imap?.configured}
+              className="btn-primary text-xs disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${syncingImap ? 'animate-spin' : ''}`} aria-hidden="true" />
+              {syncingImap ? 'Đang kéo IMAP...' : 'Kéo Email phản hồi IMAP ngay'}
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-6">
+          <div className="md:col-span-2">
+            <label className="mb-1 block text-[11px] font-semibold text-slate-600">IMAP Host</label>
+            <input
+              type="text"
+              value={imapHost}
+              onChange={(e) => setImapHost(e.target.value)}
+              placeholder="imap.gmail.com"
+              className="input-base font-mono text-xs"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-[11px] font-semibold text-slate-600">Port SSL</label>
+            <input
+              type="number"
+              value={imapPort}
+              onChange={(e) => setImapPort(e.target.value)}
+              placeholder="993"
+              className="input-base font-mono text-xs"
+            />
+          </div>
+          <div className="md:col-span-2">
+            <label className="mb-1 block text-[11px] font-semibold text-slate-600">Email công ty nhận phản hồi</label>
+            <input
+              type="text"
+              value={imapUser}
+              onChange={(e) => setImapUser(e.target.value)}
+              placeholder="congno.viettech@gmail.com"
+              className="input-base text-xs"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-[11px] font-semibold text-slate-600">App Password (16 ký tự)</label>
+            <input
+              type="password"
+              value={imapPassword}
+              onChange={(e) => setImapPassword(e.target.value)}
+              placeholder="Giữ trống nếu giữ nguyên"
+              className="input-base text-xs"
+            />
+          </div>
+          <div className="md:col-span-2">
+            <label className="mb-1 block text-[11px] font-semibold text-slate-600">Thư mục hộp thư</label>
+            <input
+              type="text"
+              value={imapFolder}
+              onChange={(e) => setImapFolder(e.target.value)}
+              placeholder="INBOX"
+              className="input-base font-mono text-xs"
+            />
+          </div>
+          <div className="md:col-span-2">
+            <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+              Chu kỳ tự kéo ngầm (phút · nhập 0 để tắt)
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={1440}
+              value={imapPollMinutes}
+              onChange={(e) => setImapPollMinutes(e.target.value)}
+              placeholder="2"
+              className="input-base font-mono text-xs"
+            />
+          </div>
+          <div className="flex items-end md:col-span-2">
+            <button type="submit" className="btn-secondary w-full text-xs">
+              Lưu cấu hình IMAP &amp; Lịch chạy ngầm
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs text-slate-600">
+          <div>
+            {status?.scheduler?.imap_poll_active ? (
+              <>
+                <span className="font-semibold text-sky-700">Lịch chạy ngầm đang bật:</span> tự kéo mỗi{' '}
+                <strong>{status.scheduler.imap_poll_minutes} phút</strong> · Lần kế tiếp:{' '}
+                <strong className="font-mono text-slate-800">
+                  {status.scheduler.next_imap_poll_at
+                    ? new Date(status.scheduler.next_imap_poll_at).toLocaleString('vi-VN')
+                    : 'Đang lên lịch...'}
+                </strong>
+              </>
+            ) : status?.imap?.configured ? (
+              <span>Đã kết nối IMAP nhưng chu kỳ tự kéo đang đặt = 0 (chỉ kéo khi bấm nút thủ công).</span>
+            ) : (
+              <span>Điền đủ IMAP Host, Email công ty và App Password rồi bấm Lưu — hệ thống sẽ tự kích hoạt job chạy ngầm ngay lập tức.</span>
+            )}
+          </div>
+          {status?.imap?.last_sync && (
+            <div>
+              Lần kéo gần nhất ({status.imap.last_sync.trigger === 'background_poll' ? 'Tự động ngầm' : 'Thủ công'}):{' '}
+              <strong className="font-mono">{new Date(status.imap.last_sync.ran_at).toLocaleString('vi-VN')}</strong> · Quét{' '}
+              <strong>{status.imap.last_sync.scanned_count}</strong> thư, gắn <strong>{status.imap.last_sync.processed_count}</strong> phản hồi vào ERPNext.
+            </div>
+          )}
+        </div>
+      </form>
 
       {/* Optional Gemini Key Config */}
       <form onSubmit={handleSaveAiConfig} className="surface-card p-6">
