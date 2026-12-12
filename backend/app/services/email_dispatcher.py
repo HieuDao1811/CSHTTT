@@ -16,6 +16,7 @@ import smtplib
 import threading
 import urllib.parse
 from datetime import date, datetime, timezone
+from email.mime.application import MIMEApplication
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from typing import Any, Dict, List, Optional
@@ -101,6 +102,53 @@ def _persist_events_safely(follow_up_name: str, payload: Dict[str, Any]) -> None
             erp.update_doc("Debt Follow Up", follow_up_name, {**payload, "reminder_events": fallback_events})
         else:
             raise
+
+
+def get_smtp_status() -> Dict[str, Any]:
+    host = (settings.smtp_host or "localhost").strip()
+    port = int(settings.smtp_port or 1025)
+    is_mailpit = host in ("localhost", "127.0.0.1", "mailpit") and port == 1025
+    return {
+        "host": host,
+        "port": port,
+        "user": (settings.smtp_user or "").strip(),
+        "password_configured": bool((settings.smtp_password or "").strip()),
+        "use_tls": bool(settings.smtp_use_tls),
+        "use_ssl": bool(settings.smtp_use_ssl),
+        "from_email": (settings.smtp_from_email or "").strip(),
+        "from_name": (settings.smtp_from_name or "").strip(),
+        "reply_to": (settings.imap_user or "").strip() or (settings.smtp_from_email or "").strip(),
+        "mode": "Mailpit Sandbox" if is_mailpit else "Real SMTP Server",
+        "is_mailpit": is_mailpit,
+    }
+
+
+def _open_smtp_connection(timeout: int = 10):
+    host = (settings.smtp_host or "localhost").strip()
+    port = int(settings.smtp_port or 1025)
+    if settings.smtp_use_ssl or port == 465:
+        server = smtplib.SMTP_SSL(host, port, timeout=timeout)
+    else:
+        server = smtplib.SMTP(host, port, timeout=timeout)
+        if settings.smtp_use_tls:
+            server.starttls()
+    if settings.smtp_user and settings.smtp_password:
+        server.login(settings.smtp_user.strip(), settings.smtp_password.strip())
+    return server
+
+
+def test_smtp_connection() -> Dict[str, Any]:
+    """Verify SMTP connectivity and credentials without sending any email."""
+    st = get_smtp_status()
+    with _open_smtp_connection(timeout=12) as server:
+        server.noop()
+    return {
+        "ok": True,
+        "host": st["host"],
+        "port": st["port"],
+        "mode": st["mode"],
+        "message": f"Kết nối SMTP thành công tới {st['host']}:{st['port']} ({st['mode']}).",
+    }
 
 
 def _build_html_email(subject: str, body_text: str, invoice_name: str, tone_level: str, balance_vnd: float) -> str:
@@ -305,24 +353,37 @@ def _approve_and_send_locked(
             "message": f"Cổng chất lượng dữ liệu chặn gửi: khách hàng {customer} chưa có email đầu mối hợp lệ trên ERPNext Contact (không tự suy đoán).",
         }
 
-    msg = MIMEMultipart("alternative")
+    msg = MIMEMultipart("mixed")
     msg["Subject"] = subject
     msg["From"] = f"{settings.smtp_from_name} <{settings.smtp_from_email}>"
     msg["To"] = recipient
+    if (settings.imap_user or "").strip():
+        msg["Reply-To"] = settings.imap_user.strip()
     msg["X-ERPNext-Invoice"] = invoice_name
     msg["X-Debt-Send-Key"] = send_key
     msg["X-Tone-Level"] = tone_level
 
-    msg.attach(MIMEText(body, "plain", "utf-8"))
-    msg.attach(MIMEText(_build_html_email(subject, body, invoice_name, tone_level, live_balance), "html", "utf-8"))
+    alt_part = MIMEMultipart("alternative")
+    alt_part.attach(MIMEText(body, "plain", "utf-8"))
+    alt_part.attach(MIMEText(_build_html_email(subject, body, invoice_name, tone_level, live_balance), "html", "utf-8"))
+    msg.attach(alt_part)
+
+    pdf_attached = False
+    try:
+        download_pdf = getattr(erp, "download_pdf", None)
+        if callable(download_pdf):
+            pdf_bytes = download_pdf("Sales Invoice", invoice_name)
+            if pdf_bytes and pdf_bytes.startswith(b"%PDF"):
+                pdf_part = MIMEApplication(pdf_bytes, _subtype="pdf")
+                pdf_part.add_header("Content-Disposition", "attachment", filename=f"{invoice_name}.pdf")
+                msg.attach(pdf_part)
+                pdf_attached = True
+    except Exception as pdf_exc:
+        logger.debug("Optional ERPNext PDF attachment skipped for %s: %s", invoice_name, pdf_exc)
 
     sent_at = _now_erp()
     try:
-        with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as server:
-            if settings.smtp_use_tls:
-                server.starttls()
-            if settings.smtp_user and settings.smtp_password:
-                server.login(settings.smtp_user, settings.smtp_password)
+        with _open_smtp_connection(timeout=12) as server:
             server.sendmail(settings.smtp_from_email, [recipient], msg.as_string())
     except Exception as exc:
         logger.error("SMTP delivery failed for %s: %s", invoice_name, exc)
@@ -369,6 +430,13 @@ def _approve_and_send_locked(
     )
 
     mailpit_url = settings.mailpit_url.rstrip("/")
+    smtp_info = get_smtp_status()
+    delivery_note = (
+        f"Xem tại Mailpit ({mailpit_url})."
+        if smtp_info["is_mailpit"]
+        else f"Đã gửi qua SMTP thật ({smtp_info['host']}:{smtp_info['port']})."
+    )
+    pdf_note = " (kèm file PDF hóa đơn ERPNext)" if pdf_attached else ""
     return {
         "sent": True,
         "outcome": "Sent",
@@ -379,6 +447,7 @@ def _approve_and_send_locked(
         "checked_at": checked_at,
         "balance_at_check": live_balance,
         "sent_at": sent_at,
+        "pdf_attached": pdf_attached,
         "mailpit_url": mailpit_url,
-        "message": f"Đã xác minh số dư trực tiếp ({live_balance:,.0f} VND) và gửi email thành công tới {recipient}! Xem tại Mailpit ({mailpit_url}).",
+        "message": f"Đã xác minh số dư trực tiếp ({live_balance:,.0f} VND) và gửi email thành công tới {recipient}{pdf_note}! {delivery_note}",
     }

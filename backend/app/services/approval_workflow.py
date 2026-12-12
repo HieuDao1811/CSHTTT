@@ -15,6 +15,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from ..config import settings
 from ..erp_client import ERPNextError, erp
 from ..security import verify_session_token
 
@@ -133,6 +134,31 @@ def assert_can_approve(actor_user: str, verified_roles: Optional[Set[str]] = Non
             "Vui lòng đăng nhập bằng tài khoản Quản lý Công nợ (Accounts Manager, VD: ql@viettech.vn) để phê duyệt & gửi Email."
         )
     return roles
+
+
+def enforce_manager_rbac(authorization: Optional[str], action_label: str = "thay đổi cấu hình hệ thống") -> Optional[str]:
+    """
+    Enforce Level-2 Manager/Admin RBAC (`Accounts Manager` or `System Manager`) on sensitive
+    configuration & policy routes (Debt Policy, Reconciliation Rules, RAG Docs, SMTP/IMAP/AI config).
+    - Whenever an `Authorization: Bearer <token>` header is sent (all logged-in browser sessions),
+      strictly verifies the HMAC token & live ERPNext roles and blocks `Accounts User` with 403.
+    - When `DEMO_MODE=false` (hardened mode), unauthenticated requests are also rejected.
+    """
+    if authorization and authorization.strip():
+        actor, roles = resolve_authenticated_actor(authorization)
+        if not (roles & APPROVER_ROLES):
+            role_display = ", ".join(sorted(roles)) if roles else "Chưa cấp quyền"
+            raise PermissionError(
+                f"Từ chối truy cập (403 RBAC): Tài khoản '{actor}' (vai trò: {role_display}) không có quyền {action_label}. "
+                "Vui lòng đăng nhập bằng tài khoản Quản lý (Accounts Manager / System Manager, VD: ql@viettech.vn)."
+            )
+        return actor
+
+    if not settings.demo_mode:
+        raise PermissionError(
+            f"Yêu cầu đăng nhập bằng tài khoản Quản lý (Accounts Manager / System Manager) để {action_label}."
+        )
+    return None
 
 
 def submit_draft_for_approval(

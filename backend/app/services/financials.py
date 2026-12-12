@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from ..config import settings
 from ..erp_client import erp
+from ..security import generate_portal_token
 from .policy_config import get_debt_policy
 
 logger = logging.getLogger(__name__)
@@ -225,6 +226,7 @@ def get_sales_invoices(include_schedule: bool = False) -> List[Dict[str, Any]]:
             "paid_amount": paid_amount,
             "is_partial": outstanding > 0 and paid_amount > 0,
             "overdue_days": overdue_days,
+            "portal_token": generate_portal_token(inv["name"]),
             "erpnext_url": f"{settings.erpnext_url}/app/sales-invoice/{inv['name']}",
         }
         if include_schedule:
@@ -349,6 +351,45 @@ def create_sales_invoice(
         "outstanding_amount": doc["outstanding_amount"],
         "due_date": doc["due_date"],
         "erpnext_url": f"{settings.erpnext_url}/app/sales-invoice/{doc['name']}",
+    }
+
+
+def create_purchase_invoice(
+    supplier: str,
+    item_code: str,
+    rate: float,
+    due_days: int,
+    project: Optional[str] = None,
+    remarks: str = "",
+) -> Dict[str, Any]:
+    today = date.today()
+    if due_days < 0:
+        due_date = today + timedelta(days=due_days)
+        posting_date = due_date - timedelta(days=15)
+    else:
+        posting_date = today
+        due_date = today + timedelta(days=due_days)
+
+    payload: Dict[str, Any] = {
+        "supplier": supplier,
+        "company": settings.company_name,
+        "currency": settings.default_currency,
+        "set_posting_time": 1,
+        "posting_date": posting_date.isoformat(),
+        "due_date": due_date.isoformat(),
+        "remarks": remarks,
+        "items": [{"item_code": item_code, "qty": 1, "rate": rate}],
+    }
+    if project:
+        payload["project"] = project
+    doc = erp.create_doc("Purchase Invoice", payload, submit=True)
+    return {
+        "name": doc["name"],
+        "supplier": doc["supplier"],
+        "grand_total": doc["grand_total"],
+        "outstanding_amount": doc["outstanding_amount"],
+        "due_date": doc["due_date"],
+        "erpnext_url": f"{settings.erpnext_url}/app/purchase-invoice/{doc['name']}",
     }
 
 

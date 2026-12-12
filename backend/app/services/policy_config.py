@@ -20,7 +20,7 @@ DEFAULT_DEBT_POLICY: Dict[str, Any] = {
     "aging_buckets": "1-15,16-30,31-60,60+",
     "reminder_cooldown": 3,
     "enable_ai_draft": 1,
-    "llm_model": "gemini-4-hydrogen",
+    "llm_model": "gemini-2.5-flash",
     "soft_max_overdue_days": 14,
     "firm_max_overdue_days": 30,
     "warning_max_overdue_days": 60,
@@ -168,3 +168,13 @@ def upsert_reconciliation_rule(payload: Dict[str, Any]) -> Dict[str, Any]:
     else:
         doc = erp.create_doc("Reconciliation Rule", payload)
     return doc
+
+
+def delete_reconciliation_rule(rule_name: str) -> Dict[str, Any]:
+    rname = (rule_name or "").strip()
+    if not rname:
+        raise ValueError("Tên quy tắc đối soát không được để trống.")
+    existing = erp.get_list("Reconciliation Rule", filters={"rule_name": rname}, fields=["name"])
+    target_name = existing[0]["name"] if existing else rname
+    erp.delete_doc("Reconciliation Rule", target_name)
+    return {"deleted": True, "rule_name": rname}

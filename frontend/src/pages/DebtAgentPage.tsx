@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   AlertOctagon,
   BookOpen,
@@ -6,12 +6,14 @@ import {
   CalendarClock,
   CheckCircle2,
   ClipboardCheck,
+  Copy,
   ExternalLink,
   History,
   Lock,
   Mail,
   PauseCircle,
   RefreshCw,
+  Search,
   Send,
   ShieldAlert,
   ShieldCheck,
@@ -24,6 +26,7 @@ import { api } from '../api/client'
 import { NoticeBanner, PageHeader } from '../components/UiPrimitives'
 import type { AuthUser, DebtFollowUpItem } from '../types'
 import { formatVND, tierBadge, toneStyle } from '../utils/format'
+import { copyToClipboard } from '../utils/clipboard'
 
 const TONES = ['SOFT', 'FIRM', 'WARNING', 'ESCALATED'] as const
 
@@ -72,9 +75,30 @@ export default function DebtAgentPage({ currentUser }: { currentUser: AuthUser }
   const [submittingApproval, setSubmittingApproval] = useState(false)
   const [rejectingApproval, setRejectingApproval] = useState(false)
   const [notice, setNotice] = useState<{ type: 'ok' | 'warn' | 'err'; text: string } | null>(null)
+  const [queueFilter, setQueueFilter] = useState<'all' | 'pending' | 'paused' | 'ready' | 'done'>('all')
+  const [queueSearch, setQueueSearch] = useState('')
 
   const canApproveAndSend = Boolean(currentUser?.permissions?.can_approve_and_send)
   const pendingApprovalCount = items.filter((i) => i.status === 'Pending Approval').length
+  const pausedCount = items.filter((i) => Boolean(i.guardrail)).length
+  const mailpitUrl = `${window.location.protocol}//${window.location.hostname}:8025`
+
+  const filteredItems = useMemo(() => {
+    const q = queueSearch.trim().toLowerCase()
+    return items.filter((item) => {
+      const matchText =
+        !q ||
+        item.customer.toLowerCase().includes(q) ||
+        item.invoice_name.toLowerCase().includes(q) ||
+        item.follow_up_name.toLowerCase().includes(q)
+      if (!matchText) return false
+      if (queueFilter === 'pending') return item.status === 'Pending Approval'
+      if (queueFilter === 'paused') return Boolean(item.guardrail)
+      if (queueFilter === 'ready') return !item.guardrail && item.status !== 'Resolved' && item.status !== 'Approved' && item.status !== 'Escalated'
+      if (queueFilter === 'done') return item.status === 'Resolved' || item.status === 'Approved' || item.status === 'Escalated'
+      return true
+    })
+  }, [items, queueFilter, queueSearch])
 
   // Composer state
   const [tone, setTone] = useState<string>('SOFT')
@@ -320,7 +344,7 @@ export default function DebtAgentPage({ currentUser }: { currentUser: AuthUser }
               {scanning ? 'AI đang quét ERPNext...' : 'Quét Quá hạn & AI Soạn hàng loạt'}
             </button>
             <a
-              href="http://localhost:8025"
+              href={mailpitUrl}
               target="_blank"
               rel="noreferrer"
               className="btn-secondary text-xs"
@@ -403,12 +427,55 @@ export default function DebtAgentPage({ currentUser }: { currentUser: AuthUser }
         <div className="space-y-3 lg:col-span-4">
           <div className="flex items-center justify-between px-1">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              Hồ sơ Debt Follow Up ({items.length})
+              Hồ sơ Debt Follow Up ({filteredItems.length}/{items.length})
             </span>
             <span className="font-mono text-[11px] text-slate-400">ERPNext Live</span>
           </div>
-          <div className="thin-scrollbar space-y-2.5 lg:max-h-[calc(100vh-220px)] lg:overflow-y-auto lg:pr-1">
-            {items.map((item) => {
+          <div className="space-y-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+              <input
+                type="text"
+                value={queueSearch}
+                onChange={(e) => setQueueSearch(e.target.value)}
+                placeholder="Tìm khách hàng, mã HĐ..."
+                className="input-base py-1.5 pl-8 text-xs"
+              />
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {(
+                [
+                  ['all', `Tất cả (${items.length})`],
+                  ['pending', `Chờ duyệt (${pendingApprovalCount})`],
+                  ['paused', `Tạm dừng (${pausedCount})`],
+                  ['ready', 'Sẵn sàng'],
+                  ['done', 'Đã gửi / Đóng'],
+                ] as [typeof queueFilter, string][]
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setQueueFilter(key)}
+                  className={`cursor-pointer rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
+                    queueFilter === key
+                      ? key === 'pending'
+                        ? 'bg-amber-600 text-white'
+                        : 'bg-slate-900 text-white'
+                      : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="thin-scrollbar space-y-2.5 lg:max-h-[calc(100vh-280px)] lg:overflow-y-auto lg:pr-1">
+            {filteredItems.length === 0 && (
+              <div className="rounded-2xl border border-dashed border-slate-200 bg-white p-6 text-center text-xs text-slate-500">
+                Không có hồ sơ công nợ nào khớp bộ lọc hiện tại.
+              </div>
+            )}
+            {filteredItems.map((item) => {
               const isSelected = selected?.invoice_name === item.invoice_name
               const t = toneStyle(item.recommended_tone)
               const sentCount = item.reminder_events?.filter((e) => e.outcome === 'Sent').length || 0
@@ -522,6 +589,36 @@ export default function DebtAgentPage({ currentUser }: { currentUser: AuthUser }
                       >
                         {selected.invoice_name} <ExternalLink className="h-3 w-3" aria-hidden="true" />
                       </a>
+                      {selected.portal_token && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const url = `${window.location.origin}/?portal=${encodeURIComponent(selected.invoice_name)}&token=${encodeURIComponent(selected.portal_token!)}`
+                              const ok = await copyToClipboard(url)
+                              setNotice({
+                                type: ok ? 'ok' : 'warn',
+                                text: ok
+                                  ? `Đã sao chép Magic Link Cổng Khách hàng (HMAC) cho ${selected.invoice_name}: ${url}`
+                                  : `Trình duyệt chặn tự động copy — hãy sao chép link này: ${url}`,
+                              })
+                            }}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 font-semibold text-sky-800 transition hover:bg-sky-100"
+                            title="Sao chép link tra cứu bảo mật HMAC gửi cho khách hàng"
+                          >
+                            <Copy className="h-3 w-3" aria-hidden="true" /> Copy link KH
+                          </button>
+                          <a
+                            href={`${window.location.origin}/?portal=${encodeURIComponent(selected.invoice_name)}&token=${encodeURIComponent(selected.portal_token)}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 font-medium text-sky-700 hover:underline"
+                            title="Mở xem trước trang Cổng Khách hàng độc lập ở tab mới"
+                          >
+                            Mở Cổng KH <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                          </a>
+                        </>
+                      )}
                     </div>
                   </div>
                   <div className="flex items-center gap-3 rounded-2xl border border-slate-100 bg-slate-50/70 px-3.5 py-2">

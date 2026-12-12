@@ -1,8 +1,10 @@
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import Response
 
 from ..erp_client import ERPNextError, erp
-from ..schemas import CreatePaymentRequest, CreateSalesInvoiceRequest
+from ..schemas import CreatePaymentRequest, CreatePurchaseInvoiceRequest, CreateSalesInvoiceRequest
 from ..services.financials import (
+    create_purchase_invoice,
     create_sales_invoice,
     get_ar_aging,
     get_purchase_invoices,
@@ -58,6 +60,35 @@ def api_create_sales_invoice(req: CreateSalesInvoiceRequest):
             project=req.project,
             remarks=req.remarks,
             installment_50_50=req.installment_50_50,
+        )
+    except (ERPNextError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/sales/{invoice_name}/pdf")
+def api_download_sales_invoice_pdf(invoice_name: str):
+    """Stream official PDF of a Sales Invoice rendered directly from ERPNext Print Format."""
+    try:
+        pdf_bytes = erp.download_pdf("Sales Invoice", invoice_name)
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'inline; filename="{invoice_name}.pdf"'},
+        )
+    except ERPNextError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+
+@router.post("/purchase")
+def api_create_purchase_invoice(req: CreatePurchaseInvoiceRequest):
+    try:
+        return create_purchase_invoice(
+            supplier=req.supplier,
+            item_code=req.item_code,
+            rate=req.rate,
+            due_days=req.due_days,
+            project=req.project,
+            remarks=req.remarks,
         )
     except (ERPNextError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))

@@ -13,7 +13,6 @@ import {
   ShieldCheck,
   Sliders,
   Terminal,
-  UserCheck,
 } from 'lucide-react'
 import { api, clearSessionToken, getSessionToken } from './api/client'
 import type { AuthUser, SystemStatus } from './types'
@@ -41,7 +40,6 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'bank', label: 'Đối soát Ngân hàng', badge: '', group: 'finance', icon: Landmark },
   { id: 'budgets', label: 'Ngân sách Dự án', badge: '', group: 'finance', icon: FolderKanban },
   { id: 'debt-agent', label: 'AI Thu hồi Công nợ', badge: 'AI', group: 'automation', icon: Bot },
-  { id: 'portal', label: 'Cổng Khách hàng', badge: '2 chiều', group: 'automation', icon: UserCheck },
   { id: 'policy', label: 'Chính sách & Rule', badge: 'Rules', group: 'admin', icon: Sliders },
   { id: 'system', label: 'Hệ thống & Vận hành', badge: '', group: 'admin', icon: Settings2 },
 ]
@@ -49,7 +47,7 @@ const NAV_ITEMS: NavItem[] = [
 const NAV_GROUPS: { id: NavItem['group']; label: string }[] = [
   { id: 'overview', label: 'Điều hành' },
   { id: 'finance', label: 'Tài chính · ERPNext' },
-  { id: 'automation', label: 'AI Agent & Khách hàng' },
+  { id: 'automation', label: 'AI Agent Công nợ' },
   { id: 'admin', label: 'Quản trị Hệ thống' },
 ]
 
@@ -163,6 +161,7 @@ export default function App() {
   const erpOnline = sysStatus?.erpnext?.connected === true
   const erpUrl = sysStatus?.erpnext?.url || 'http://localhost:8080'
   const mailpitUrl = sysStatus?.mailpit?.ui_url || 'http://localhost:8025'
+  const apiDocsUrl = `${window.location.protocol}//${window.location.hostname}:8000/docs`
   const currency = sysStatus?.erpnext?.currency || 'VND'
 
   const currentNav = NAV_ITEMS.find((n) => n.id === tab) || NAV_ITEMS[0]
@@ -309,7 +308,7 @@ export default function App() {
               </span>
             </a>
             <a
-              href="http://localhost:8000/docs"
+              href={apiDocsUrl}
               target="_blank"
               rel="noreferrer"
               className="flex items-center justify-between rounded-lg px-2.5 py-1.5 text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
@@ -388,24 +387,38 @@ export default function App() {
 
         {/* Mobile Header & Scrollable Nav */}
         <header className="sticky top-0 z-20 border-b border-slate-200/80 bg-white/90 backdrop-blur-md md:hidden">
-          <div className="flex items-center justify-between px-4 py-2.5">
+          <div className="flex items-center justify-between gap-2 px-4 py-2.5">
             <div className="flex items-center gap-2">
               <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-600 text-xs font-extrabold text-white">
                 VT
               </div>
               <span className="text-sm font-bold text-slate-900">VietTech ERP + AI</span>
             </div>
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                erpOnline ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
-              }`}
-            >
+            <div className="flex items-center gap-2">
               <span
-                className={`h-1.5 w-1.5 rounded-full ${erpOnline ? 'bg-emerald-500' : 'bg-rose-500'}`}
-                aria-hidden="true"
-              />
-              {erpOnline ? 'ERPNext v15' : 'Offline'}
-            </span>
+                className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                  erpOnline ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${erpOnline ? 'bg-emerald-500' : 'bg-rose-500'}`}
+                  aria-hidden="true"
+                />
+                {erpOnline ? 'ERPNext' : 'Offline'}
+              </span>
+              <span className="hidden rounded-full bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-700 sm:inline">
+                {authUser.user}
+              </span>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
+                title={`Đăng xuất (${authUser.user})`}
+              >
+                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                Thoát
+              </button>
+            </div>
           </div>
           <nav className="thin-scrollbar flex items-center gap-1.5 overflow-x-auto px-4 pb-2.5">
             {NAV_ITEMS.map((item) => {
@@ -435,9 +448,8 @@ export default function App() {
           {tab === 'bank' && <BankReconPage />}
           {tab === 'budgets' && <ProjectBudgetsPage />}
           {tab === 'debt-agent' && <DebtAgentPage currentUser={authUser} />}
-          {tab === 'portal' && <CustomerPortalPage initialInvoice={portalInvoice} initialToken={portalToken} />}
-          {tab === 'policy' && <PolicyConfigPage />}
-          {tab === 'system' && <SystemGuidePage />}
+          {tab === 'policy' && <PolicyConfigPage currentUser={authUser} />}
+          {tab === 'system' && <SystemGuidePage currentUser={authUser} />}
         </main>
       </div>
     </div>

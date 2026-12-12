@@ -1,4 +1,6 @@
+import os
 from pathlib import Path
+from typing import Any, Dict, Optional
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
@@ -27,6 +29,7 @@ class Settings(BaseSettings):
     smtp_user: str = ""
     smtp_password: str = ""
     smtp_use_tls: bool = False
+    smtp_use_ssl: bool = False
     smtp_from_email: str = "ketoan@viettech.vn"
     smtp_from_name: str = "Phòng Kế toán & Công nợ - VietTech Solutions"
 
@@ -50,7 +53,7 @@ class Settings(BaseSettings):
     demo_mode: bool = True  # Allows demo customer switcher in portal without signed token
 
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-4-hydrogen"
+    gemini_model: str = "gemini-2.5-flash"
 
     auto_scan_interval_minutes: int = 0
 
@@ -60,3 +63,49 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+
+def _format_env_value(val: Any) -> str:
+    if isinstance(val, bool):
+        return "true" if val else "false"
+    text = str(val if val is not None else "")
+    text = text.replace("\r", " ").replace("\n", " ")
+    if any(ch in text for ch in (" ", "#", '"')) and not (text.startswith('"') and text.endswith('"')):
+        escaped = text.replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{escaped}"'
+    return text
+
+
+def persist_env_updates(updates: Dict[str, Any], env_path: Optional[Path] = None) -> bool:
+    """
+    Persist runtime configuration updates back into `.env` so settings (SMTP, IMAP, Gemini)
+    survive backend restarts. Skips touching the live `.env` automatically during pytest runs
+    unless an explicit `env_path` is provided.
+    """
+    if not updates:
+        return False
+    if env_path is None and os.getenv("PYTEST_CURRENT_TEST"):
+        return False
+
+    target = env_path or (ROOT_DIR / ".env")
+    lines = target.read_text(encoding="utf-8").splitlines() if target.exists() else []
+    normalized = {k.strip().upper(): _format_env_value(v) for k, v in updates.items() if k and k.strip()}
+    remaining = dict(normalized)
+    new_lines = []
+
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in line:
+            new_lines.append(line)
+            continue
+        key = line.split("=", 1)[0].strip().upper()
+        if key in remaining:
+            new_lines.append(f"{key}={remaining.pop(key)}")
+        else:
+            new_lines.append(line)
+
+    for key, val in remaining.items():
+        new_lines.append(f"{key}={val}")
+
+    target.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+    return True

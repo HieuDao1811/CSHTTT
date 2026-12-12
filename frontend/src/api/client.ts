@@ -57,6 +57,36 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   return res.json()
 }
 
+export async function downloadAuthenticatedFile(path: string, fallbackFilename: string): Promise<void> {
+  const headers: Record<string, string> = {}
+  const activeToken = getSessionToken() || STATIC_API_TOKEN
+  if (activeToken) {
+    headers['Authorization'] = `Bearer ${activeToken}`
+  }
+  const res = await fetch(`${BASE}${path}`, { headers })
+  if (!res.ok) {
+    const raw = await res.text()
+    let msg = `HTTP ${res.status}`
+    if (raw) {
+      try {
+        msg = JSON.parse(raw).detail || raw
+      } catch {
+        msg = raw
+      }
+    }
+    throw new Error(msg)
+  }
+  const blob = await res.blob()
+  const url = window.URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = fallbackFilename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  window.setTimeout(() => window.URL.revokeObjectURL(url), 1000)
+}
+
 export const api = {
   login: (username: string, password: string) =>
     request<{ token: string } & import('../types').AuthUser>('/api/auth/login', {
@@ -74,6 +104,8 @@ export const api = {
   getMasterData: () => request<any>('/api/invoices/master-data'),
   createSalesInvoice: (payload: any) =>
     request<any>('/api/invoices/sales', { method: 'POST', body: JSON.stringify(payload) }),
+  createPurchaseInvoice: (payload: any) =>
+    request<any>('/api/invoices/purchase', { method: 'POST', body: JSON.stringify(payload) }),
   createPayment: (payload: any) =>
     request<any>('/api/invoices/payment', { method: 'POST', body: JSON.stringify(payload) }),
 
@@ -121,6 +153,10 @@ export const api = {
   getReconRules: () => request<{ rules: any[] }>('/api/policy/reconciliation-rules'),
   upsertReconRule: (payload: any) =>
     request<any>('/api/policy/reconciliation-rules', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteReconRule: (ruleName: string) =>
+    request<{ deleted: boolean; rules: any[] }>(`/api/policy/reconciliation-rules/${encodeURIComponent(ruleName)}`, {
+      method: 'DELETE',
+    }),
   getPolicyDocuments: () => request<{ documents: any[] }>('/api/policy/documents'),
   upsertPolicyDocument: (payload: any) =>
     request<{ document: any; documents: any[] }>('/api/policy/documents', {
@@ -193,5 +229,13 @@ export const api = {
     }),
   syncImapReplies: (limit = 20) =>
     request<any>(`/api/system/imap/sync?limit=${limit}`, { method: 'POST' }),
+  testImapConnection: () =>
+    request<{ ok: boolean; message: string; total_messages: number; unseen_count: number }>('/api/system/imap/test', {
+      method: 'POST',
+    }),
+  testSmtpConnection: () =>
+    request<{ ok: boolean; message: string; mode: string }>('/api/system/smtp/test', {
+      method: 'POST',
+    }),
   getMailpitMessages: () => request<{ total: number; messages: any[] }>('/api/system/mailpit/messages'),
 }

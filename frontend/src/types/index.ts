@@ -41,6 +41,7 @@ export interface SalesInvoice {
   status: string
   project?: string
   remarks?: string
+  portal_token?: string
   erpnext_url: string
   payment_schedule?: { due_date: string; payment_amount: number; invoice_portion: number; description?: string }[]
 }
@@ -183,6 +184,7 @@ export interface DebtFollowUpItem {
   rag_citations?: { doc_id: string; title: string; category: string; excerpt: string; relevance_score: number }[]
   credit_profile: CreditProfile
   reminder_events: ReminderEvent[]
+  portal_token?: string
   erpnext_follow_up_url: string
   erpnext_invoice_url: string
 }
@@ -241,13 +243,29 @@ export interface ImapStatus {
   } | null
 }
 
+export interface SmtpStatus {
+  host: string
+  port: number
+  user: string
+  password_configured: boolean
+  use_tls: boolean
+  use_ssl: boolean
+  from_email: string
+  from_name: string
+  reply_to: string
+  mode: string
+  is_mailpit: boolean
+}
+
 export interface SystemStatus {
   erpnext: { connected: boolean; url: string; site: string; company: string; currency: string }
   mailpit: { connected: boolean; ui_url: string; smtp: string; messages_count: number }
   ai_engine: { gemini_configured: boolean; gemini_model: string; active_provider: string }
   auto_scan_interval_minutes: number
   scheduler?: SchedulerStatus
+  smtp?: SmtpStatus
   imap?: ImapStatus
   demo_mode?: boolean
   api_auth_enabled?: boolean
+  persisted_to_env?: boolean
 }

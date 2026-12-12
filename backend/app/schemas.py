@@ -14,6 +14,15 @@ class CreateSalesInvoiceRequest(BaseModel):
     installment_50_50: bool = False
 
 
+class CreatePurchaseInvoiceRequest(BaseModel):
+    supplier: str
+    item_code: str = "INFRA-SRV"
+    rate: float = Field(gt=0)
+    due_days: int = Field(default=15, ge=-90, le=180)
+    project: Optional[str] = None
+    remarks: str = ""
+
+
 class CreatePaymentRequest(BaseModel):
     invoice_doctype: str = "Sales Invoice"  # "Sales Invoice" or "Purchase Invoice"
     invoice_name: str
@@ -91,8 +100,16 @@ class RuntimeConfigUpdate(BaseModel):
     gemini_api_key: Optional[str] = None
     gemini_model: Optional[str] = None
     auto_scan_interval_minutes: Optional[int] = None
+    smtp_host: Optional[str] = None
+    smtp_port: Optional[int] = Field(default=None, ge=1, le=65535)
+    smtp_user: Optional[str] = None
+    smtp_password: Optional[str] = None
+    smtp_use_tls: Optional[bool] = None
+    smtp_use_ssl: Optional[bool] = None
+    smtp_from_email: Optional[str] = None
+    smtp_from_name: Optional[str] = None
     imap_host: Optional[str] = None
-    imap_port: Optional[int] = None
+    imap_port: Optional[int] = Field(default=None, ge=1, le=65535)
     imap_user: Optional[str] = None
     imap_password: Optional[str] = None
     imap_use_ssl: Optional[bool] = None

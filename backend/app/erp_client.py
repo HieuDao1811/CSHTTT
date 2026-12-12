@@ -200,5 +200,68 @@ class ERPNextClient:
     def call_method(self, method_path: str, payload: Optional[Dict[str, Any]] = None) -> Any:
         return self._request("POST", f"/api/method/{method_path}", json=payload or {})
 
+    def upload_private_file(
+        self,
+        filename: str,
+        content: bytes,
+        doctype: Optional[str] = None,
+        docname: Optional[str] = None,
+        is_private: int = 1,
+    ) -> Dict[str, Any]:
+        """Upload a binary document into Frappe Core DocType `File` (`private/files/`)."""
+        self.ensure_auth()
+        sess = self._get_session()
+        data: Dict[str, Any] = {"is_private": str(1 if is_private else 0)}
+        if doctype:
+            data["doctype"] = doctype
+        if docname:
+            data["docname"] = docname
+        url = f"{self.base_url}/api/method/upload_file"
+        r = sess.post(
+            url,
+            data=data,
+            files={"file": (filename, content)},
+            timeout=30,
+        )
+        if r.status_code in (401, 403):
+            self.ensure_auth(force_session_login=True)
+            r = sess.post(
+                url,
+                data=data,
+                files={"file": (filename, content)},
+                timeout=30,
+            )
+        if r.status_code >= 400:
+            raise ERPNextError(r.status_code, f"Upload Frappe Private File thất bại: {r.text[:300]}")
+        body = r.json() if r.content else {}
+        return body.get("message") or body
+
+    def download_pdf(
+        self,
+        doctype: str,
+        name: str,
+        print_format: Optional[str] = None,
+    ) -> bytes:
+        """Download an official rendered PDF from Frappe Print Format (`download_pdf`)."""
+        self.ensure_auth()
+        sess = self._get_session()
+        params: Dict[str, Any] = {
+            "doctype": doctype,
+            "name": name,
+            "no_letterhead": 0,
+        }
+        if print_format:
+            params["format"] = print_format
+        url = f"{self.base_url}/api/method/frappe.utils.print_format.download_pdf"
+        r = sess.get(url, params=params, timeout=30)
+        if r.status_code in (401, 403):
+            self.ensure_auth(force_session_login=True)
+            r = sess.get(url, params=params, timeout=30)
+        if r.status_code >= 400:
+            raise ERPNextError(r.status_code, f"Không xuất được PDF {doctype} {name}: HTTP {r.status_code}")
+        if not r.content or not r.content.startswith(b"%PDF"):
+            raise ERPNextError(502, f"ERPNext không trả về dữ liệu PDF hợp lệ cho {doctype} {name}.")
+        return r.content
+
 
 erp = ERPNextClient()

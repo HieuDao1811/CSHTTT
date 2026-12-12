@@ -23,7 +23,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { api } from '../api/client'
+import { api, downloadAuthenticatedFile } from '../api/client'
 import { LoadingState, NoticeBanner, PageHeader } from '../components/UiPrimitives'
 import type { DashboardData } from '../types'
 import { formatShortVND, formatVND, tierBadge, toneStyle } from '../utils/format'
@@ -34,6 +34,16 @@ export default function DashboardPage({ onNavigate }: { onNavigate: (tab: string
   const [data, setData] = useState<DashboardData | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [exportErr, setExportErr] = useState<string | null>(null)
+
+  const handleDownloadCsv = async (path: string, filename: string) => {
+    setExportErr(null)
+    try {
+      await downloadAuthenticatedFile(path, filename)
+    } catch (e: any) {
+      setExportErr(`Không thể tải báo cáo ${filename}: ${e.message}`)
+    }
+  }
 
   const load = async () => {
     setLoading(true)
@@ -88,30 +98,35 @@ export default function DashboardPage({ onNavigate }: { onNavigate: (tab: string
         subtitle="Dữ liệu kế toán thời gian thực từ Frappe/ERPNext (Single Source of Truth) kết hợp phân tích rủi ro AI"
         actions={
           <>
-            <a
-              href="/api/reports/ar-aging.csv"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200/90 bg-emerald-50/80 px-3 py-2 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100"
+            <button
+              type="button"
+              onClick={() => handleDownloadCsv('/api/reports/ar-aging.csv', 'ar_aging_report.csv')}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-emerald-200/90 bg-emerald-50/80 px-3 py-2 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" /> AR Aging
-            </a>
-            <a
-              href="/api/reports/debt-collection.csv"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200/90 bg-blue-50/80 px-3 py-2 text-xs font-semibold text-blue-800 transition hover:bg-blue-100"
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDownloadCsv('/api/reports/debt-collection.csv', 'debt_collection_report.csv')}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-blue-200/90 bg-blue-50/80 px-3 py-2 text-xs font-semibold text-blue-800 transition hover:bg-blue-100"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" /> Công nợ AI
-            </a>
-            <a
-              href="/api/reports/project-budgets.csv"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200/90 bg-sky-50/80 px-3 py-2 text-xs font-semibold text-sky-800 transition hover:bg-sky-100"
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDownloadCsv('/api/reports/project-budgets.csv', 'project_budgets_report.csv')}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-sky-200/90 bg-sky-50/80 px-3 py-2 text-xs font-semibold text-sky-800 transition hover:bg-sky-100"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" /> Ngân sách
-            </a>
+            </button>
             <button type="button" onClick={load} disabled={loading} className="btn-secondary text-xs">
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" /> Làm mới
             </button>
           </>
         }
       />
+
+      {exportErr && <NoticeBanner type="err" text={exportErr} onClose={() => setExportErr(null)} />}
 
       {/* Executive KPI Grid */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
@@ -255,7 +270,7 @@ export default function DashboardPage({ onNavigate }: { onNavigate: (tab: string
               </div>
             </div>
             <p className="mt-3 text-xs text-slate-500">
-              Phụ trách mặc định: <strong className="text-slate-700">Kế toán / Administrator</strong> · Lưu vết Child Table{' '}
+              Phê duyệt 2 cấp thật (<strong className="text-slate-700">Accounts User → Accounts Manager</strong>) · Lưu vết Child Table{' '}
               <code className="rounded bg-slate-100 px-1 font-mono text-[11px]">Reminder Event</code>
             </p>
           </div>

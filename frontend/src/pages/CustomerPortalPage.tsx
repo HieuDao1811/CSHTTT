@@ -13,6 +13,7 @@ import {
 import { api } from '../api/client'
 import { LoadingState, NoticeBanner } from '../components/UiPrimitives'
 import { formatVND } from '../utils/format'
+import { copyToClipboard } from '../utils/clipboard'
 
 export default function CustomerPortalPage({
   initialInvoice,
@@ -21,13 +22,11 @@ export default function CustomerPortalPage({
   initialInvoice?: string | null
   initialToken?: string | null
 }) {
-  const [customers, setCustomers] = useState<any[]>([])
-  const [selectedCustomer, setSelectedCustomer] = useState<string>('')
   const [portalData, setPortalData] = useState<any>(null)
   const [activeInv, setActiveInv] = useState<string | null>(initialInvoice || null)
   const [action, setAction] = useState<'promise' | 'claim_payment' | 'dispute'>('claim_payment')
   const [promiseDate, setPromiseDate] = useState('')
-  const [transferRef, setTransferRef] = useState('VCBFT261203999')
+  const [transferRef, setTransferRef] = useState('')
   const [transferAmount, setTransferAmount] = useState('')
   const [note, setNote] = useState('')
   const [loading, setLoading] = useState(true)
@@ -35,39 +34,25 @@ export default function CustomerPortalPage({
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
 
-  const loadCustomers = async () => {
+  const loadPortalInvoice = async () => {
     setLoading(true)
+    setNotice(null)
     try {
-      if (initialInvoice) {
-        const invData = await api.portalInvoice(initialInvoice, initialToken)
-        setPortalData(invData)
-        setSelectedCustomer(invData.customer)
-        setActiveInv(initialInvoice)
-        const matched = invData.invoices?.find((i: any) => i.name === initialInvoice)
-        if (matched) setTransferAmount(String(matched.outstanding_amount))
-        try {
-          const res = await api.portalCustomers()
-          setCustomers(res.customers || [])
-        } catch {
-          // Demo switcher disabled when DEMO_MODE=false; signed invoice link still works cleanly
-          setCustomers([])
-        }
-      } else {
-        const res = await api.portalCustomers()
-        setCustomers(res.customers || [])
-        if (res.customers?.length) {
-          const first = res.customers[0].customer
-          setSelectedCustomer(first)
-          const data = await api.portalCustomer(first)
-          setPortalData(data)
-          const firstOpen = data.invoices?.find((i: any) => i.outstanding_amount > 0)
-          if (firstOpen) {
-            setActiveInv(firstOpen.name)
-            setTransferAmount(String(firstOpen.outstanding_amount))
-          }
-        }
+      if (!initialInvoice) {
+        setPortalData(null)
+        setNotice({
+          type: 'err',
+          text: 'Vui lòng mở liên kết tra cứu công nợ (Magic Link có chữ ký HMAC) được gửi trong email nhắc nợ hoặc do Phòng Kế toán cung cấp.',
+        })
+        return
       }
+      const invData = await api.portalInvoice(initialInvoice, initialToken)
+      setPortalData(invData)
+      setActiveInv(initialInvoice)
+      const matched = invData.invoices?.find((i: any) => i.name === initialInvoice)
+      if (matched) setTransferAmount(String(matched.outstanding_amount))
     } catch (e: any) {
+      setPortalData(null)
       setNotice({ type: 'err', text: e.message })
     } finally {
       setLoading(false)
@@ -75,25 +60,8 @@ export default function CustomerPortalPage({
   }
 
   useEffect(() => {
-    loadCustomers()
+    loadPortalInvoice()
   }, [initialInvoice, initialToken])
-
-  const handleSelectCustomer = async (cname: string) => {
-    setSelectedCustomer(cname)
-    setLoading(true)
-    setNotice(null)
-    try {
-      const data = await api.portalCustomer(cname)
-      setPortalData(data)
-      const firstOpen = data.invoices?.find((i: any) => i.outstanding_amount > 0)
-      setActiveInv(firstOpen ? firstOpen.name : null)
-      if (firstOpen) setTransferAmount(String(firstOpen.outstanding_amount))
-    } catch (e: any) {
-      setNotice({ type: 'err', text: e.message })
-    } finally {
-      setLoading(false)
-    }
-  }
 
   const handleSubmitResponse = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -102,7 +70,7 @@ export default function CustomerPortalPage({
     setNotice(null)
     try {
       const currentInvObj = portalData?.invoices?.find((i: any) => i.name === activeInv)
-      const tokenToSend = (activeInv === initialInvoice ? initialToken : null) || currentInvObj?.portal_token
+      const tokenToSend = initialToken || currentInvObj?.portal_token
       const res = await api.portalRespond({
         invoice_name: activeInv,
         action,
@@ -114,10 +82,8 @@ export default function CustomerPortalPage({
       })
       setNotice({ type: 'ok', text: res.message })
       setNote('')
-      if (initialInvoice && customers.length === 0) {
+      if (initialInvoice) {
         setPortalData(await api.portalInvoice(initialInvoice, initialToken))
-      } else if (selectedCustomer) {
-        setPortalData(await api.portalCustomer(selectedCustomer))
       }
     } catch (err: any) {
       setNotice({ type: 'err', text: err.message })
@@ -126,10 +92,13 @@ export default function CustomerPortalPage({
     }
   }
 
-  const copyText = (key: string, txt: string) => {
-    navigator.clipboard?.writeText(txt)
+  const copyText = async (key: string, txt: string) => {
+    const ok = await copyToClipboard(txt)
     setCopiedKey(key)
-    setNotice({ type: 'ok', text: `Đã sao chép: ${txt}` })
+    setNotice({
+      type: ok ? 'ok' : 'err',
+      text: ok ? `Đã sao chép: ${txt}` : `Không thể tự động sao chép, vui lòng copy thủ công: ${txt}`,
+    })
     setTimeout(() => setCopiedKey(null), 1800)
   }
 
@@ -155,24 +124,17 @@ export default function CustomerPortalPage({
               Vòng lặp 2 chiều trực tiếp với ERPNext: Khách hàng mở liên kết từ email → Hẹn ngày trả / Báo đã chuyển khoản / Gửi khiếu nại → Tự động đồng bộ <code className="rounded bg-white/15 px-1.5 py-0.5 font-mono text-xs">Debt Follow Up</code> & kích hoạt Guardrail AI.
             </p>
           </div>
-          {customers.length > 0 && (
-            <div className="w-full min-w-[270px] sm:w-auto">
-              <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-sky-200">
-                Đóng vai Khách hàng (Demo Switcher)
-              </label>
-              <select
-                value={selectedCustomer}
-                onChange={(e) => handleSelectCustomer(e.target.value)}
-                className="w-full cursor-pointer rounded-xl border border-white/25 bg-white/10 px-3.5 py-2.5 text-sm font-semibold text-white backdrop-blur-md transition hover:bg-white/15 focus:outline-none focus:ring-2 focus:ring-white/60"
-              >
-                {customers.map((c) => (
-                  <option key={c.customer} value={c.customer} className="text-slate-900">
-                    {c.customer} ({c.open_invoices} HĐ mở)
-                  </option>
-                ))}
-              </select>
+          <div className="rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-right text-xs backdrop-blur-sm">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-sky-200">
+              Liên kết bảo mật HMAC-SHA256
             </div>
-          )}
+            <div className="mt-0.5 font-mono text-sm font-bold text-white">
+              {initialInvoice || 'Chưa chọn hóa đơn'}
+            </div>
+            <div className="mt-0.5 text-[11px] text-slate-200/80">
+              Chỉ hiển thị dữ liệu của đúng hóa đơn này
+            </div>
+          </div>
         </div>
       </div>
 

@@ -1,10 +1,12 @@
 import re
 from typing import Literal, Optional
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, Header, HTTPException, UploadFile
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from ..erp_client import ERPNextError
+from ..services.approval_workflow import enforce_manager_rbac
 from ..services.policy_config import (
+    delete_reconciliation_rule,
     get_debt_policy,
     get_reconciliation_rules,
     update_debt_policy,
@@ -105,11 +107,17 @@ def api_get_debt_policy():
 
 
 @router.put("/debt-policy")
-def api_update_debt_policy(req: DebtPolicyUpdate):
+def api_update_debt_policy(
+    req: DebtPolicyUpdate,
+    authorization: Optional[str] = Header(default=None),
+):
     try:
+        enforce_manager_rbac(authorization, "chỉnh sửa Chính sách Công nợ (Debt Policy)")
         updated = update_debt_policy(req.model_dump(exclude_none=True))
         updated["scheduler"] = sync_scheduler_from_policy(updated)
         return updated
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
     except (ERPNextError, ValueError) as exc:
         status_code = exc.status_code if isinstance(exc, ERPNextError) else 400
         detail = exc.message if isinstance(exc, ERPNextError) else str(exc)
@@ -133,12 +141,35 @@ def api_list_recon_rules():
 
 
 @router.post("/reconciliation-rules")
-def api_upsert_recon_rule(req: ReconRulePayload):
+def api_upsert_recon_rule(
+    req: ReconRulePayload,
+    authorization: Optional[str] = Header(default=None),
+):
     try:
+        enforce_manager_rbac(authorization, "tạo hoặc chỉnh sửa Quy tắc Đối soát (Reconciliation Rule)")
         doc = upsert_reconciliation_rule(req.model_dump())
         return {"rule": doc, "rules": get_reconciliation_rules()}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
     except ERPNextError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+
+@router.delete("/reconciliation-rules/{rule_name}")
+def api_delete_recon_rule(
+    rule_name: str,
+    authorization: Optional[str] = Header(default=None),
+):
+    try:
+        enforce_manager_rbac(authorization, "xóa Quy tắc Đối soát (Reconciliation Rule)")
+        res = delete_reconciliation_rule(rule_name)
+        return {**res, "rules": get_reconciliation_rules()}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except (ERPNextError, ValueError) as exc:
+        status_code = exc.status_code if isinstance(exc, ERPNextError) else 400
+        detail = exc.message if isinstance(exc, ERPNextError) else str(exc)
+        raise HTTPException(status_code=status_code, detail=detail)
 
 
 @router.get("/documents")
@@ -147,10 +178,16 @@ def api_list_policy_documents(include_disabled: bool = True):
 
 
 @router.post("/documents")
-def api_upsert_policy_document(req: PolicyDocumentPayload):
+def api_upsert_policy_document(
+    req: PolicyDocumentPayload,
+    authorization: Optional[str] = Header(default=None),
+):
     try:
+        enforce_manager_rbac(authorization, "thêm hoặc chỉnh sửa Tài liệu RAG (Debt Policy Document)")
         doc = upsert_policy_document(req.model_dump())
         return {"document": doc, "documents": list_policy_documents(include_disabled=True)}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
     except (ERPNextError, ValueError) as exc:
         status_code = exc.status_code if isinstance(exc, ERPNextError) else 400
         detail = exc.message if isinstance(exc, ERPNextError) else str(exc)
@@ -166,8 +203,10 @@ async def api_upload_policy_document(
     tones: str = Form(default="SOFT,FIRM,WARNING,ESCALATED"),
     keywords: str = Form(default=""),
     customer: str = Form(default=""),
+    authorization: Optional[str] = Header(default=None),
 ):
     try:
+        enforce_manager_rbac(authorization, "tải lên Tài liệu RAG (Debt Policy Document)")
         raw = await file.read()
         doc = import_policy_document_from_file(
             filename=file.filename or "policy.txt",
@@ -180,6 +219,8 @@ async def api_upload_policy_document(
             customer=customer,
         )
         return {"document": doc, "documents": list_policy_documents(include_disabled=True)}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
     except (ERPNextError, UnicodeDecodeError, ValueError) as exc:
         status_code = exc.status_code if isinstance(exc, ERPNextError) else 400
         detail = exc.message if isinstance(exc, ERPNextError) else str(exc)
@@ -187,10 +228,16 @@ async def api_upload_policy_document(
 
 
 @router.delete("/documents/{doc_code}")
-def api_delete_policy_document(doc_code: str):
+def api_delete_policy_document(
+    doc_code: str,
+    authorization: Optional[str] = Header(default=None),
+):
     try:
+        enforce_manager_rbac(authorization, "xóa Tài liệu RAG (Debt Policy Document)")
         res = delete_policy_document(doc_code)
         return {**res, "documents": list_policy_documents(include_disabled=True)}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
     except (ERPNextError, ValueError) as exc:
         status_code = exc.status_code if isinstance(exc, ERPNextError) else 400
         detail = exc.message if isinstance(exc, ERPNextError) else str(exc)

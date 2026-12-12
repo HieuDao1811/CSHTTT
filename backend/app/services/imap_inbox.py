@@ -432,3 +432,41 @@ def sync_imap_replies(limit: int = 20, trigger: str = "manual") -> Dict[str, Any
             "error_count": summary["error_count"],
         }
     return summary
+
+
+def test_imap_connection() -> Dict[str, Any]:
+    """Read-only IMAP login & folder check (does not modify or mark any messages read)."""
+    if not is_imap_configured():
+        raise ValueError(
+            "Chưa cấu hình hộp thư IMAP thật. Vui lòng nhập đủ IMAP Host (VD: imap.gmail.com), Email và App Password rồi Lưu trước khi kiểm tra."
+        )
+    host = settings.imap_host.strip()
+    port = int(settings.imap_port or 993)
+    user = settings.imap_user.strip()
+    password = settings.imap_password.strip()
+    folder = (settings.imap_folder or "INBOX").strip() or "INBOX"
+
+    conn = imaplib.IMAP4_SSL(host, port, timeout=12) if settings.imap_use_ssl else imaplib.IMAP4(host, port, timeout=12)
+    try:
+        conn.login(user, password)
+        status, count_data = conn.select(folder, readonly=True)
+        if status != "OK":
+            raise RuntimeError(f"Đăng nhập IMAP thành công nhưng không mở được thư mục '{folder}'.")
+        total_messages = int((count_data[0] or b"0").decode(errors="ignore") or 0)
+        typ, unseen_data = conn.search(None, "UNSEEN")
+        unseen_count = len((unseen_data[0] or b"").split()) if typ == "OK" else 0
+        return {
+            "ok": True,
+            "host": host,
+            "port": port,
+            "user": user,
+            "folder": folder,
+            "total_messages": total_messages,
+            "unseen_count": unseen_count,
+            "message": f"Kết nối IMAP thành công tới {host}:{port} ({user} · {folder}): tổng {total_messages} thư, {unseen_count} thư chưa đọc.",
+        }
+    finally:
+        try:
+            conn.logout()
+        except Exception:
+            pass

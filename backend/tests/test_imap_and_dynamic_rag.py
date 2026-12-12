@@ -280,3 +280,78 @@ def test_imap_sync_overlap_lock_skips_when_busy():
         settings.imap_host = orig_host
         settings.imap_user = orig_user
         settings.imap_password = orig_pwd
+
+
+def test_list_policy_documents_reads_live_erpnext_without_invalid_limit_kwarg():
+    fake_rows = [
+        {
+            "name": "CS-LIVE-01",
+            "doc_code": "CS-LIVE-01",
+            "title": "Chính sách Live từ ERPNext",
+            "category": "policy",
+            "enabled": 1,
+            "customer": "",
+            "tones": "SOFT,FIRM",
+            "keywords": "live",
+            "excerpt": "Điều khoản đọc trực tiếp từ MariaDB ERPNext.",
+        }
+    ]
+    with patch.object(policy_rag.erp, "get_all", return_value=fake_rows) as mock_get_all:
+        docs = policy_rag.list_policy_documents(include_disabled=False)
+    assert len(docs) == 1
+    assert docs[0]["source"] == "ERPNext DocType (Debt Policy Document)"
+    # Ensure invalid `limit` kwarg is never passed to erp.get_all()
+    assert "limit" not in mock_get_all.call_args.kwargs
+
+
+def test_rag_content_tfidf_retrieves_uploaded_clause_even_without_manual_keywords():
+    docs = [
+        {
+            "doc_code": "HD-UPLOAD-NO-KW",
+            "title": "Phụ lục gia hạn thanh toán thiết bị y tế",
+            "category": "policy",
+            "enabled": 1,
+            "customer": "",
+            "tones": ["FIRM"],
+            "keywords": [],
+            "excerpt": "Khách hàng mua thiết bị y tế được áp dụng chiết khấu thanh toán sớm 2% khi chuyển khoản trong 7 ngày.",
+        },
+        {
+            "doc_code": "CS-GENERIC",
+            "title": "Chính sách chung",
+            "category": "policy",
+            "enabled": 1,
+            "customer": "",
+            "tones": ["FIRM"],
+            "keywords": [],
+            "excerpt": "Quy định nhắc nợ chuẩn định kỳ.",
+        },
+    ]
+    cites = policy_rag.retrieve_policy_citations(
+        customer="Cty Thiết bị Y tế Tâm Đức",
+        tone_level="FIRM",
+        overdue_days=20,
+        documents=docs,
+        custom_note="Đề xuất chiết khấu thanh toán sớm thiết bị y tế",
+    )
+    assert cites[0]["doc_id"] == "HD-UPLOAD-NO-KW"
+
+
+def test_hallucination_guard_blocks_foreign_invoice_code_leak():
+    from app.services.ai_agent import _verify_llm_output_grounding
+
+    ctx = {"invoice_name": "ACC-SINV-2026-00004", "outstanding_amount": 35000000}
+    ok_good, _ = _verify_llm_output_grounding(
+        "Nhắc thanh toán ACC-SINV-2026-00004",
+        "Số dư cần thanh toán là 35.000.000 VND cho hóa đơn ACC-SINV-2026-00004.",
+        ctx,
+    )
+    assert ok_good is True
+
+    ok_leak, reason = _verify_llm_output_grounding(
+        "Nhắc thanh toán ACC-SINV-2026-00004",
+        "Số dư 35.000.000 VND. Ngoài ra hóa đơn ACC-SINV-2026-99999 cũng quá hạn.",
+        ctx,
+    )
+    assert ok_leak is False
+    assert "ACC-SINV-2026-99999" in reason

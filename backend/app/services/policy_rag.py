@@ -166,8 +166,19 @@ def _normalize_erp_doc(row: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+_VI_STOPWORDS = {
+    "va", "cua", "cho", "la", "cac", "nhung", "mot", "trong", "khi", "den", "tu",
+    "theo", "voi", "tai", "ve", "duoc", "khong", "co", "se", "da", "hoac", "nay",
+    "sau", "truoc", "nhu", "tren", "duoi", "ben", "quy", "cong", "ty",
+}
+
+
+def _tokenize(text: str) -> List[str]:
+    return [w for w in _norm(text).split() if len(w) >= 2 and w not in _VI_STOPWORDS]
+
+
 def list_policy_documents(include_disabled: bool = False) -> List[Dict[str, Any]]:
-    """Load live Policy & Contract RAG documents from ERPNext; falls back to defaults if unavailable."""
+    """Load live Policy & Contract RAG documents from ERPNext; falls back to defaults only if unreachable."""
     try:
         rows = erp.get_all(
             "Debt Policy Document",
@@ -184,15 +195,16 @@ def list_policy_documents(include_disabled: bool = False) -> List[Dict[str, Any]
                 "source_filename",
             ],
             order_by="modified desc",
-            limit=200,
+            page_size=200,
+            max_records=500,
         )
         if rows:
             docs = [_normalize_erp_doc(r) for r in rows]
             if not include_disabled:
                 docs = [d for d in docs if d["enabled"]]
             return docs
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Could not load live Debt Policy Document from ERPNext (using fallback): %s", exc)
 
     return [
         {
@@ -303,41 +315,74 @@ def retrieve_policy_citations(
     is_partial: bool = False,
     top_k: int = 3,
     documents: Optional[List[Dict[str, Any]]] = None,
+    custom_note: str = "",
 ) -> List[Dict[str, Any]]:
-    """Retrieve top-k relevant policy & contract chunks dynamically from ERPNext `Debt Policy Document`."""
-    docs = documents if documents is not None else list_policy_documents(include_disabled=False)
-    cust_norm = _norm(customer)
-    query_terms = _norm(f"{customer} {tone_level} {'partial thanh toan mot phan' if is_partial else ''}")
-    scored = []
+    """
+    Hybrid Policy & Contract RAG retriever over live ERPNext `Debt Policy Document`:
+    1. Strict customer-contract isolation (never leaks another customer's private contract).
+    2. Metadata scoring (customer match, tone level, overdue bracket, partial payment).
+    3. Lexical + IDF-weighted content matching across `title`, `keywords`, AND full `excerpt`
+       so uploaded `.txt`/`.md` clauses are retrieved accurately even without manual keywords.
+    """
+    import math
 
-    for doc in docs:
-        if int(doc.get("enabled", 1)) == 0:
-            continue
-        score = 0
+    docs = documents if documents is not None else list_policy_documents(include_disabled=False)
+    active_docs = [d for d in docs if int(d.get("enabled", 1)) != 0]
+    cust_norm = _norm(customer)
+    overdue_hint = "60 ngay no xau phap che" if overdue_days >= 60 else ("31-60 ngay canh bao khoa han muc" if overdue_days >= 31 else ("15-30 ngay" if overdue_days >= 15 else "1-14 ngay nhac nhe"))
+    raw_query = (
+        f"{customer} {tone_level} {overdue_hint} "
+        f"{'partial thanh toan mot phan tung phan' if is_partial else ''} {custom_note or ''}"
+    )
+    query_norm = _norm(raw_query)
+    query_tokens = set(_tokenize(raw_query))
+
+    # Compute document frequency across active corpus for IDF weighting
+    doc_token_sets = []
+    df_counts: Dict[str, int] = {}
+    for d in active_docs:
+        tset = set(_tokenize(f"{d.get('title', '')} {d.get('excerpt', '')} {d.get('keywords_raw', '')}"))
+        doc_token_sets.append(tset)
+        for tok in tset:
+            df_counts[tok] = df_counts.get(tok, 0) + 1
+    total_docs = max(1, len(active_docs))
+
+    scored = []
+    for doc, d_tokens in zip(active_docs, doc_token_sets):
+        score = 0.0
         doc_tones = _split_csv_list(doc.get("tones") or [], upper=True)
         doc_keywords = [_norm(k) for k in _split_csv_list(doc.get("keywords") or []) if _norm(k)]
         doc_customer = _norm(doc.get("customer") or "")
+        body_norm = _norm(f"{doc.get('title', '')} {doc.get('excerpt', '')}")
 
-        # Exact customer link match (highest priority for customer-specific contract clauses)
+        # 1. Strict Customer-Specific Contract Isolation
         if doc_customer:
             if doc_customer == cust_norm or doc_customer in cust_norm or cust_norm in doc_customer:
-                score += 60
+                score += 60.0
             else:
-                # Contract explicitly bound to a DIFFERENT customer should not leak into this customer's draft
                 continue
 
+        # 2. Tone & Explicit Keyword Signals
         if tone_level.upper() in doc_tones:
-            score += 45
+            score += 45.0
         for kw in doc_keywords:
-            if kw and kw in query_terms:
-                score += 25
+            if kw and kw in query_norm:
+                score += 22.0
         if doc.get("category") == "contract" and not doc_customer:
             if any(w in cust_norm for w in doc_keywords if len(w) > 4):
-                score += 40
-        if overdue_days >= 60 and "60 ngay" in doc_keywords:
-            score += 30
-        elif overdue_days >= 31 and "31-60 ngay" in doc_keywords:
-            score += 25
+                score += 40.0
+            elif cust_norm and any(tok in body_norm for tok in _tokenize(customer) if len(tok) >= 4):
+                score += 32.0
+        if overdue_days >= 60 and ("60 ngay" in doc_keywords or "60 ngay" in body_norm):
+            score += 25.0
+        elif overdue_days >= 31 and ("31-60 ngay" in doc_keywords or "31 ngay" in body_norm):
+            score += 20.0
+
+        # 3. IDF-weighted Content Relevance over Title + Full Excerpt (works even when keywords are empty!)
+        overlap = query_tokens & d_tokens
+        if overlap:
+            idf_sum = sum(math.log((total_docs + 1.0) / (df_counts.get(tok, 1) + 0.5)) + 1.0 for tok in overlap)
+            score += min(35.0, idf_sum * 4.5)
 
         if score > 0:
             scored.append((score, doc))
@@ -349,7 +394,7 @@ def retrieve_policy_citations(
             "title": d["title"],
             "category": d["category"],
             "excerpt": d["excerpt"],
-            "relevance_score": min(99, s),
+            "relevance_score": min(99, int(round(s))),
             "source": d.get("source") or "ERPNext DocType (Debt Policy Document)",
         }
         for s, d in scored[:top_k]

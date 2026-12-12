@@ -9,6 +9,7 @@ import {
   HelpCircle,
   Radio,
   RefreshCw,
+  Search,
   Sparkles,
   Upload,
   Zap,
@@ -29,6 +30,7 @@ export default function BankReconPage() {
   const [busyId, setBusyId] = useState<string | null>(null)
   const [notice, setNotice] = useState<NoticeState>(null)
   const [filter, setFilter] = useState<'all' | 'pending' | 'done'>('all')
+  const [searchQuery, setSearchQuery] = useState('')
   const [autoReconcileOnImport, setAutoReconcileOnImport] = useState<boolean>(true)
   const [showWebhookPanel, setShowWebhookPanel] = useState<boolean>(false)
   const [whInvoice, setWhInvoice] = useState<string>('')
@@ -134,9 +136,12 @@ export default function BankReconPage() {
         ? ` | Tự động đối soát ngay: đã hạch toán ${res.auto_reconcile.reconciled_count} GD, giữ lại ${res.auto_reconcile.held_for_review_count} GD chờ duyệt.`
         : ''
       const errMsg = res.error_count ? ` (${res.error_count} dòng lỗi)` : ''
+      const archiveMsg = res.private_file?.file_url
+        ? ` · Đã lưu bản gốc vào Frappe Private Files (${res.private_file.file_url})`
+        : ''
       setNotice({
         type: 'ok',
-        text: `Đã tải lên ${file.name} (${String(res.file_type || '').toUpperCase()}): tạo mới ${res.created_count} giao dịch, bỏ qua ${res.skipped_count} trùng${errMsg}.${autoMsg}`,
+        text: `Đã tải lên ${file.name} (${String(res.file_type || '').toUpperCase()}): tạo mới ${res.created_count} giao dịch, bỏ qua ${res.skipped_count} trùng${errMsg}${archiveMsg}.${autoMsg}`,
       })
       await load()
     } catch (err: any) {
@@ -214,13 +219,21 @@ export default function BankReconPage() {
   }
 
   const filteredTxs = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
     return txs.filter((tx) => {
       const done = tx.unallocated_amount <= 0
-      if (filter === 'pending') return !done
-      if (filter === 'done') return done
-      return true
+      if (filter === 'pending' && done) return false
+      if (filter === 'done' && !done) return false
+      if (!q) return true
+      return (
+        tx.name.toLowerCase().includes(q) ||
+        (tx.reference_number || '').toLowerCase().includes(q) ||
+        (tx.description || '').toLowerCase().includes(q) ||
+        (tx.best_match?.invoice_name || '').toLowerCase().includes(q) ||
+        (tx.best_match?.party_name || '').toLowerCase().includes(q)
+      )
     })
-  }, [txs, filter])
+  }, [txs, filter, searchQuery])
 
   return (
     <div className="space-y-5">
@@ -389,7 +402,7 @@ export default function BankReconPage() {
         </form>
       )}
 
-      {/* Filter Bar */}
+      {/* Filter & Search Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="inline-flex rounded-xl border border-slate-200/90 bg-slate-100/80 p-1">
           {(
@@ -410,6 +423,16 @@ export default function BankReconPage() {
               {label}
             </button>
           ))}
+        </div>
+        <div className="relative min-w-[240px] flex-1 sm:max-w-xs">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Tìm mã GD, nội dung CK, mã HĐ..."
+            className="input-base py-1.5 pl-9 text-xs"
+          />
         </div>
       </div>
 

@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   CheckCircle2,
   Clock,
+  Copy,
   CreditCard,
+  Download,
   ExternalLink,
   FilePlus2,
   Plus,
@@ -10,10 +12,11 @@ import {
   Search,
   Wallet,
 } from 'lucide-react'
-import { api } from '../api/client'
+import { api, downloadAuthenticatedFile } from '../api/client'
 import { NoticeBanner, PageHeader } from '../components/UiPrimitives'
 import type { PurchaseInvoice, SalesInvoice } from '../types'
 import { formatVND } from '../utils/format'
+import { copyToClipboard } from '../utils/clipboard'
 
 type NoticeState = { type: 'ok' | 'err' | 'info'; text: string } | null
 
@@ -21,20 +24,29 @@ export default function InvoicesPage() {
   const [subTab, setSubTab] = useState<'ar' | 'ap'>('ar')
   const [sales, setSales] = useState<SalesInvoice[]>([])
   const [purchases, setPurchases] = useState<PurchaseInvoice[]>([])
-  const [master, setMaster] = useState<any>({ customers: [], items: [], projects: [] })
+  const [master, setMaster] = useState<any>({ customers: [], suppliers: [], items: [], projects: [] })
   const [loading, setLoading] = useState(true)
   const [notice, setNotice] = useState<NoticeState>(null)
   const [showNew, setShowNew] = useState(false)
+  const [showNewAp, setShowNewAp] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | 'overdue' | 'partial' | 'paid'>('all')
 
-  // New invoice form
+  // New AR invoice form
   const [customer, setCustomer] = useState('')
   const [itemCode, setItemCode] = useState('CLOUD-LIC')
   const [rate, setRate] = useState('50000000')
   const [dueDays, setDueDays] = useState('15')
   const [project, setProject] = useState('')
   const [installment, setInstallment] = useState(false)
+
+  // New AP invoice form
+  const [supplier, setSupplier] = useState('')
+  const [apItemCode, setApItemCode] = useState('INFRA-SRV')
+  const [apRate, setApRate] = useState('25000000')
+  const [apDueDays, setApDueDays] = useState('15')
+  const [apProject, setApProject] = useState('')
+  const [apRemarks, setApRemarks] = useState('')
 
   // Quick payment state
   const [payTarget, setPayTarget] = useState<{ doctype: string; name: string; max: number } | null>(null)
@@ -53,6 +65,7 @@ export default function InvoicesPage() {
       setPurchases(p.invoices)
       setMaster(m)
       if (!customer && m.customers?.length) setCustomer(m.customers[0].name)
+      if (!supplier && m.suppliers?.length) setSupplier(m.suppliers[0].name)
     } catch (e: any) {
       setNotice({ type: 'err', text: `Lỗi tải danh sách hóa đơn: ${e.message}` })
     } finally {
@@ -81,6 +94,52 @@ export default function InvoicesPage() {
     } catch (err: any) {
       setNotice({ type: 'err', text: `Lỗi tạo hóa đơn: ${err.message}` })
     }
+  }
+
+  const handleCreatePurchaseInvoice = async (e: React.FormEvent) => {
+    e.preventDefault()
+    try {
+      const res = await api.createPurchaseInvoice({
+        supplier,
+        item_code: apItemCode,
+        rate: Number(apRate),
+        due_days: Number(apDueDays),
+        project: apProject || null,
+        remarks: apRemarks.trim(),
+      })
+      setNotice({ type: 'ok', text: `Đã tạo & Submit Hóa đơn mua hàng (AP) ${res.name} trên ERPNext!` })
+      setShowNewAp(false)
+      setApRemarks('')
+      setSubTab('ap')
+      load()
+    } catch (err: any) {
+      setNotice({ type: 'err', text: `Lỗi tạo hóa đơn mua hàng AP: ${err.message}` })
+    }
+  }
+
+  const handleDownloadPdf = async (invoiceName: string) => {
+    setNotice(null)
+    try {
+      await downloadAuthenticatedFile(`/api/invoices/sales/${encodeURIComponent(invoiceName)}/pdf`, `${invoiceName}.pdf`)
+    } catch (err: any) {
+      setNotice({ type: 'err', text: `Không xuất được PDF ${invoiceName} từ ERPNext: ${err.message}` })
+    }
+  }
+
+  const buildPortalUrl = (inv: SalesInvoice) => {
+    const tok = inv.portal_token ? `&token=${encodeURIComponent(inv.portal_token)}` : ''
+    return `${window.location.origin}/?portal=${encodeURIComponent(inv.name)}${tok}`
+  }
+
+  const handleCopyPortalLink = async (inv: SalesInvoice) => {
+    const url = buildPortalUrl(inv)
+    const ok = await copyToClipboard(url)
+    setNotice({
+      type: ok ? 'ok' : 'info',
+      text: ok
+        ? `Đã sao chép Magic Link Cổng Khách hàng (HMAC) cho ${inv.name}: ${url}`
+        : `Trình duyệt chặn tự động copy — bạn hãy sao chép thủ công link này: ${url}`,
+    })
   }
 
   const handleQuickPay = async (e: React.FormEvent) => {
@@ -146,8 +205,25 @@ export default function InvoicesPage() {
         badge="AR / AP"
         actions={
           <>
-            <button type="button" onClick={() => setShowNew(!showNew)} className="btn-primary">
+            <button
+              type="button"
+              onClick={() => {
+                setShowNew(!showNew)
+                setShowNewAp(false)
+              }}
+              className="btn-primary text-xs"
+            >
               <Plus className="h-4 w-4" aria-hidden="true" /> Phát hành Hóa đơn AR
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowNewAp(!showNewAp)
+                setShowNew(false)
+              }}
+              className="btn-secondary text-xs"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" /> Tạo Hóa đơn mua AP
             </button>
             <button type="button" onClick={load} className="btn-secondary" aria-label="Làm mới danh sách hóa đơn">
               <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
@@ -273,6 +349,86 @@ export default function InvoicesPage() {
             </button>
             <button type="submit" className="btn-primary">
               Submit lên ERPNext
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* New AP Purchase Invoice Drawer */}
+      {showNewAp && (
+        <form onSubmit={handleCreatePurchaseInvoice} className="surface-card border-amber-200 bg-amber-50/20 p-6">
+          <div className="mb-4 flex items-center gap-2 border-b border-slate-100 pb-3">
+            <FilePlus2 className="h-5 w-5 text-amber-600" aria-hidden="true" />
+            <h3 className="font-bold text-slate-900">Tạo Purchase Invoice (Phải trả NCC · AP) trên ERPNext</h3>
+          </div>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700">Nhà cung cấp (Supplier)</label>
+              <select value={supplier} onChange={(e) => setSupplier(e.target.value)} className="input-base" required>
+                {master.suppliers?.map((s: any) => (
+                  <option key={s.name} value={s.name}>
+                    {s.supplier_name || s.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700">Hạng mục mua hàng</label>
+              <select value={apItemCode} onChange={(e) => setApItemCode(e.target.value)} className="input-base">
+                {master.items?.map((it: any) => (
+                  <option key={it.name} value={it.name}>
+                    {it.name} - {it.item_name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700">Giá trị (VND)</label>
+              <input
+                type="number"
+                value={apRate}
+                onChange={(e) => setApRate(e.target.value)}
+                className="input-base font-mono"
+                required
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700">Số ngày đến hạn trả</label>
+              <input
+                type="number"
+                value={apDueDays}
+                onChange={(e) => setApDueDays(e.target.value)}
+                className="input-base font-mono"
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700">Dự án liên kết (tùy chọn)</label>
+              <select value={apProject} onChange={(e) => setApProject(e.target.value)} className="input-base">
+                <option value="">-- Không chọn --</option>
+                {master.projects?.map((p: any) => (
+                  <option key={p.name} value={p.name}>
+                    {p.project_name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700">Ghi chú chứng từ</label>
+              <input
+                type="text"
+                value={apRemarks}
+                onChange={(e) => setApRemarks(e.target.value)}
+                placeholder="VD: Hóa đơn dịch vụ máy chủ tháng 12"
+                className="input-base"
+              />
+            </div>
+          </div>
+          <div className="mt-5 flex justify-end gap-2">
+            <button type="button" onClick={() => setShowNewAp(false)} className="btn-secondary">
+              Hủy
+            </button>
+            <button type="submit" className="btn-primary">
+              Submit Purchase Invoice lên ERPNext
             </button>
           </div>
         </form>
@@ -470,18 +626,45 @@ export default function InvoicesPage() {
                         )}
                       </td>
                       <td className="py-3.5 pl-4 pr-5 text-right">
-                        {inv.outstanding_amount > 0 && (
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                           <button
                             type="button"
-                            onClick={() => {
-                              setPayTarget({ doctype: 'Sales Invoice', name: inv.name, max: inv.outstanding_amount })
-                              setPayAmount(String(inv.outstanding_amount))
-                            }}
-                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100"
+                            onClick={() => handleCopyPortalLink(inv)}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-800 transition hover:bg-sky-100"
+                            title="Sao chép Magic Link (HMAC) gửi cho khách hàng tra cứu hóa đơn này"
                           >
-                            <CreditCard className="h-3.5 w-3.5" aria-hidden="true" /> Thu tiền
+                            <Copy className="h-3.5 w-3.5" aria-hidden="true" /> Link KH
                           </button>
-                        )}
+                          <a
+                            href={buildPortalUrl(inv)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                            title="Mở xem trước trang Cổng Khách hàng độc lập ở tab mới"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadPdf(inv.name)}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                            title="Tải file PDF hóa đơn chính thức từ Frappe Print Format"
+                          >
+                            <Download className="h-3.5 w-3.5" aria-hidden="true" /> PDF
+                          </button>
+                          {inv.outstanding_amount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPayTarget({ doctype: 'Sales Invoice', name: inv.name, max: inv.outstanding_amount })
+                                setPayAmount(String(inv.outstanding_amount))
+                              }}
+                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100"
+                            >
+                              <CreditCard className="h-3.5 w-3.5" aria-hidden="true" /> Thu tiền
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   )

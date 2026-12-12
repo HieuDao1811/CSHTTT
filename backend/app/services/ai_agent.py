@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from ..config import settings
 from ..erp_client import erp
+from ..security import generate_portal_token
 from .credit_scoring import compute_all_customer_credit_profiles, recommended_tone_for_invoice
 from .financials import get_company_bank_info, get_sales_invoices
 from .policy_config import get_debt_policy
@@ -230,6 +231,7 @@ def sync_overdue_follow_ups(read_only: bool = False) -> List[Dict[str, Any]]:
                 "rag_citations": rag_citations,
                 "credit_profile": prof,
                 "reminder_events": full_doc.get("reminder_events") or [],
+                "portal_token": generate_portal_token(inv["name"]),
                 "erpnext_follow_up_url": f"{settings.erpnext_url}/app/debt-follow-up/{full_doc['name']}",
                 "erpnext_invoice_url": inv["erpnext_url"],
             }
@@ -273,6 +275,7 @@ def sync_overdue_follow_ups(read_only: bool = False) -> List[Dict[str, Any]]:
                         "rag_citations": [],
                         "credit_profile": prof,
                         "reminder_events": full_doc.get("reminder_events") or [],
+                        "portal_token": generate_portal_token(inv_name),
                         "erpnext_follow_up_url": f"{settings.erpnext_url}/app/debt-follow-up/{full_doc['name']}",
                         "erpnext_invoice_url": f"{settings.erpnext_url}/app/sales-invoice/{inv_name}",
                     }
@@ -285,15 +288,24 @@ def sync_overdue_follow_ups(read_only: bool = False) -> List[Dict[str, Any]]:
     return synced
 
 
+_ANY_INVOICE_CODE_RE = re.compile(r"\b(?:ACC-SINV|SINV)-\d{4}-\d{4,6}\b", re.IGNORECASE)
+
+
 def _verify_llm_output_grounding(subject: str, body: str, context: Dict[str, Any]) -> Tuple[bool, str]:
     """
     Post-generation Hallucination Guard:
-    Ensures LLM-generated text includes the exact ERPNext invoice code and outstanding amount.
+    1. Ensures LLM-generated text includes the exact ERPNext invoice code and outstanding amount.
+    2. Rejects drafts that accidentally hallucinate or leak a DIFFERENT invoice code.
     """
     combined = f"{subject}\n{body}"
-    inv_name = str(context.get("invoice_name") or "")
+    inv_name = str(context.get("invoice_name") or "").strip()
     if inv_name and inv_name not in combined:
         return False, f"Thiếu mã hóa đơn chính xác ({inv_name}) trong nội dung AI sinh ra."
+    if inv_name:
+        found_codes = {m.upper() for m in _ANY_INVOICE_CODE_RE.findall(combined)}
+        foreign_codes = found_codes - {inv_name.upper()}
+        if foreign_codes:
+            return False, f"Phát hiện mã hóa đơn lạ/không khớp ({', '.join(sorted(foreign_codes))}) trong nội dung AI sinh ra."
     outstanding = float(context.get("outstanding_amount") or 0)
     if outstanding > 0:
         amt_dot = f"{outstanding:,.0f}".replace(",", ".")
@@ -308,11 +320,13 @@ def _generate_with_gemini(
     context: Dict[str, Any],
     preferred_model: Optional[str] = None,
 ) -> Tuple[Optional[Dict[str, str]], Optional[str]]:
-    """Call Google Gemini via official google-genai Interactions API with Hallucination Guard."""
+    """Call Google Gemini via official google-genai `models.generate_content` (JSON mode) with Hallucination Guard."""
     api_key = (settings.gemini_api_key or "").strip()
     if not api_key:
         return None, None
-    model_name = (preferred_model or settings.gemini_model or "gemini-4-hydrogen").strip()
+    raw_model = (preferred_model or settings.gemini_model or "gemini-2.5-flash").strip()
+    # Auto-upgrade legacy internal placeholder model name to public production Gemini model
+    model_name = "gemini-2.5-flash" if raw_model in ("", "gemini-4-hydrogen") else raw_model
     bank_info = context.get("bank_info") or {}
     bank_line = (
         f"{bank_info.get('bank_name', 'Vietcombank')} - "
@@ -321,29 +335,34 @@ def _generate_with_gemini(
     )
     try:
         from google import genai
+        from google.genai import types
 
         client = genai.Client(api_key=api_key)
         system_instruction = (
             f"Bạn là AI Agent Chuyên gia Quản trị Công nợ Doanh nghiệp của {settings.company_name}.\n"
             "QUY TẮC BẮT BUỘC:\n"
-            "1. Chỉ sử dụng CHÍNH XÁC số tiền, mã hóa đơn, ngày đến hạn, số ngày quá hạn từ dữ liệu ERPNext cung cấp. TUYỆT ĐỐI KHÔNG tự bịa số liệu.\n"
-            "2. Soạn email tiếng Việt chuyên nghiệp phù hợp chính xác với cấp độ ngôn ngữ (SOFT / FIRM / WARNING / ESCALATED).\n"
-            "3. Nếu khách đã thanh toán một phần, phải ghi nhận rõ số tiền đã thanh toán và số dư còn lại.\n"
-            f"4. Bao gồm thông tin chuyển khoản: {bank_line}.\n"
-            "5. Trả về ĐÚNG định dạng JSON hợp lệ gồm 3 trường: subject, body, rationale (không thêm markdown code fence)."
+            "1. Chỉ sử dụng CHÍNH XÁC số tiền, mã hóa đơn, ngày đến hạn, số ngày quá hạn từ dữ liệu ERPNext cung cấp. TUYỆT ĐỐI KHÔNG tự bịa số liệu hay mã hóa đơn khác.\n"
+            "2. Chỉ trích dẫn mã tài liệu (`doc_id`) và nội dung điều khoản có trong danh sách `policy_citations` (RAG từ ERPNext). TUYỆT ĐỐI KHÔNG bịa điều khoản hợp đồng không có trong ngữ cảnh.\n"
+            "3. Soạn email tiếng Việt chuyên nghiệp phù hợp chính xác với cấp độ ngôn ngữ (SOFT / FIRM / WARNING / ESCALATED).\n"
+            "4. Nếu khách đã thanh toán một phần, phải ghi nhận rõ số tiền đã thanh toán và số dư còn lại.\n"
+            f"5. Bao gồm thông tin chuyển khoản: {bank_line}.\n"
+            "6. Trả về ĐÚNG định dạng JSON hợp lệ gồm 3 trường: subject, body, rationale (không thêm markdown code fence)."
         )
         prompt = (
             f"Hãy soạn email nhắc nợ cho ngữ cảnh ERPNext sau:\n{json.dumps(context, ensure_ascii=False, indent=2)}\n\n"
             "Yêu cầu định dạng JSON:\n"
             '{"subject": "...", "body": "...", "rationale": "Giải thích ngắn gọn lý do chọn giọng điệu và chiến lược nhắc nợ"}'
         )
-        interaction = client.interactions.create(
+        response = client.models.generate_content(
             model=model_name,
-            system_instruction=system_instruction,
-            input=prompt,
-            store=False,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=system_instruction,
+                response_mime_type="application/json",
+                temperature=0.2,
+            ),
         )
-        raw = (interaction.output_text or "").strip()
+        raw = (getattr(response, "text", None) or "").strip()
         raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.MULTILINE).strip()
         parsed = json.loads(raw)
         if parsed.get("subject") and parsed.get("body"):
@@ -399,8 +418,13 @@ def _generate_vietnamese_nlg_fallback(context: Dict[str, Any]) -> Dict[str, str]
     )
     policy_ref_block = ""
     if citations:
-        top_cite = citations[0]
-        policy_ref_block = f"\nCăn cứ áp dụng ({top_cite['doc_id']}): {top_cite['title']}.\n"
+        cite_lines = []
+        for c in citations[:2]:
+            excerpt_short = str(c.get("excerpt") or "").strip()
+            if len(excerpt_short) > 220:
+                excerpt_short = excerpt_short[:217].rstrip() + "..."
+            cite_lines.append(f"- [{c['doc_id']}] {c['title']}: {excerpt_short}")
+        policy_ref_block = "\nCăn cứ chính sách / hợp đồng áp dụng (RAG ERPNext):\n" + "\n".join(cite_lines) + "\n"
     note_block = f"\nGhi chú bổ sung từ Phòng Kế toán: {custom_note}\n" if custom_note else ""
 
     if tone == "SOFT":
@@ -551,6 +575,7 @@ def draft_reminder_for_invoice(
         tone_level=tone,
         overdue_days=target["overdue_days"],
         is_partial=target["is_partial"],
+        custom_note=custom_note,
     )
     bank_info = get_company_bank_info()
     context = {

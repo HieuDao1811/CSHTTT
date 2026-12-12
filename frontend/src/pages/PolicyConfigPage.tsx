@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
-import { BookOpen, Clock, ExternalLink, Play, Plus, RefreshCw, Save, ShieldCheck, Sliders, Trash2, Upload } from 'lucide-react'
+import { BookOpen, Clock, ExternalLink, Lock, Pencil, Play, Plus, RefreshCw, Save, ShieldCheck, Sliders, Trash2, Upload } from 'lucide-react'
 import { api } from '../api/client'
 import { NoticeBanner, PageHeader, ToggleSwitch } from '../components/UiPrimitives'
+import type { AuthUser } from '../types'
 import { formatVND } from '../utils/format'
 
 type NoticeState = { type: 'ok' | 'err'; text: string } | null
 
-export default function PolicyConfigPage() {
+export default function PolicyConfigPage({ currentUser }: { currentUser?: AuthUser }) {
+  const canManage = currentUser ? Boolean(currentUser.permissions?.can_approve_and_send) : true
   const [policy, setPolicy] = useState<any>(null)
   const [rules, setRules] = useState<any[]>([])
   const [policyDocs, setPolicyDocs] = useState<any[]>([])
@@ -25,9 +27,11 @@ export default function PolicyConfigPage() {
   const [docKeywords, setDocKeywords] = useState('')
   const [docExcerpt, setDocExcerpt] = useState('')
   const [docFile, setDocFile] = useState<File | null>(null)
+  const [editingDocCode, setEditingDocCode] = useState<string | null>(null)
 
-  // New rule form
+  // New / Edit rule form
   const [showNewRule, setShowNewRule] = useState(false)
+  const [editingRuleName, setEditingRuleName] = useState<string | null>(null)
   const [ruleName, setRuleName] = useState('')
   const [direction, setDirection] = useState('IN')
   const [regexPattern, setRegexPattern] = useState('ACC-SINV-\\d{4}-\\d{5}')
@@ -35,6 +39,7 @@ export default function PolicyConfigPage() {
   const [tolerance, setTolerance] = useState('5000')
   const [autoSubmit, setAutoSubmit] = useState(true)
   const [ruleDesc, setRuleDesc] = useState('')
+  const [rulePriority, setRulePriority] = useState('10')
 
   const load = async () => {
     setLoading(true)
@@ -111,7 +116,7 @@ export default function PolicyConfigPage() {
       const res = await api.upsertReconRule({
         rule_name: ruleName,
         enabled: 1,
-        priority: rules.length * 10 + 10,
+        priority: editingRuleName ? Number(rulePriority) || 10 : rules.length * 10 + 10,
         direction,
         regex_pattern: regexPattern,
         min_confidence: Number(minConf),
@@ -121,11 +126,36 @@ export default function PolicyConfigPage() {
       })
       setRules(res.rules || [])
       setShowNewRule(false)
+      setEditingRuleName(null)
       setRuleName('')
       setRuleDesc('')
       setNotice({ type: 'ok', text: `Đã lưu Custom DocType "Reconciliation Rule" (${ruleName}) lên ERPNext!` })
     } catch (err: any) {
-      setNotice({ type: 'err', text: `Lỗi tạo Rule: ${err.message}` })
+      setNotice({ type: 'err', text: `Lỗi lưu Rule: ${err.message}` })
+    }
+  }
+
+  const handleStartEditRule = (r: any) => {
+    setEditingRuleName(r.rule_name)
+    setRuleName(r.rule_name)
+    setDirection(r.direction || 'IN')
+    setRegexPattern(r.regex_pattern || '')
+    setMinConf(String(r.min_confidence ?? 85))
+    setTolerance(String(r.tolerance_amount ?? 1000))
+    setAutoSubmit(Boolean(r.auto_submit))
+    setRuleDesc(r.description || '')
+    setRulePriority(String(r.priority ?? 10))
+    setShowNewRule(true)
+  }
+
+  const handleDeleteRule = async (nameToDel: string) => {
+    if (!window.confirm(`Xác nhận xóa quy tắc đối soát "${nameToDel}" khỏi ERPNext?`)) return
+    try {
+      const res = await api.deleteReconRule(nameToDel)
+      setRules(res.rules || [])
+      setNotice({ type: 'ok', text: `Đã xóa quy tắc đối soát "${nameToDel}" khỏi ERPNext.` })
+    } catch (err: any) {
+      setNotice({ type: 'err', text: `Lỗi xóa Rule: ${err.message}` })
     }
   }
 
@@ -177,6 +207,7 @@ export default function PolicyConfigPage() {
       }
       setPolicyDocs(res.documents || [])
       setShowNewDoc(false)
+      setEditingDocCode(null)
       setDocCode('')
       setDocTitle('')
       setDocCustomer('')
@@ -187,6 +218,20 @@ export default function PolicyConfigPage() {
     } catch (err: any) {
       setNotice({ type: 'err', text: `Lỗi lưu tài liệu RAG: ${err.message}` })
     }
+  }
+
+  const handleStartEditDoc = (d: any) => {
+    const code = d.doc_code || d.doc_id || ''
+    setEditingDocCode(code)
+    setDocCode(code)
+    setDocTitle(d.title || '')
+    setDocCategory((d.category as any) || 'policy')
+    setDocCustomer(d.customer || '')
+    setDocTones(Array.isArray(d.tones) ? d.tones.join(',') : d.tones || 'SOFT,FIRM,WARNING,ESCALATED')
+    setDocKeywords(d.keywords_raw || (Array.isArray(d.keywords) ? d.keywords.join(', ') : ''))
+    setDocExcerpt(d.excerpt || '')
+    setDocFile(null)
+    setShowNewDoc(true)
   }
 
   const handleToggleDocEnabled = async (doc: any) => {
@@ -222,15 +267,24 @@ export default function PolicyConfigPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Chính sách Công nợ & Quy tắc Đối soát"
-        subtitle="Cấu hình trực tiếp 2 Custom DocTypes: Debt Policy (Single DocType) và Reconciliation Rule đồng bộ hai chiều với ERPNext"
-        badge="Custom DocTypes"
+        title="Chính sách Công nợ, Quy tắc Đối soát & Kho RAG"
+        subtitle="Cấu hình trực tiếp 3 Custom DocTypes: Debt Policy (Single DocType), Reconciliation Rule và Debt Policy Document (RAG động) đồng bộ hai chiều với ERPNext"
+        badge="3 Custom DocTypes"
         actions={
           <button type="button" onClick={load} className="btn-secondary text-xs">
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" /> Tải lại từ ERPNext
           </button>
         }
       />
+
+      {!canManage && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs text-amber-900">
+          <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+          <div>
+            <strong>Chế độ chỉ xem (RBAC — {currentUser?.primary_role}):</strong> Tài khoản <code className="font-mono">{currentUser?.user}</code> chỉ được xem chính sách, quy tắc đối soát và kho tài liệu RAG. Để chỉnh sửa, vui lòng đăng nhập tài khoản Quản lý (<code className="font-mono">ql@viettech.vn</code> · Accounts Manager).
+          </div>
+        </div>
+      )}
 
       {notice && <NoticeBanner type={notice.type} text={notice.text} onClose={() => setNotice(null)} />}
 
@@ -442,9 +496,9 @@ export default function PolicyConfigPage() {
               <Play className="h-4 w-4" aria-hidden="true" />
               {scanningNow ? 'Đang quét tuổi nợ...' : 'Chạy quét tuổi nợ ngay'}
             </button>
-            <button type="submit" disabled={saving} className="btn-primary">
+            <button type="submit" disabled={saving || !canManage} className="btn-primary disabled:opacity-50">
               <Save className="h-4 w-4" aria-hidden="true" />
-              {saving ? 'Đang lưu...' : 'Lưu Debt Policy lên ERPNext'}
+              {saving ? 'Đang lưu...' : canManage ? 'Lưu Debt Policy lên ERPNext' : 'Khóa lưu (Cần Accounts Manager)'}
             </button>
           </div>
         </form>
@@ -466,8 +520,14 @@ export default function PolicyConfigPage() {
           </div>
           <button
             type="button"
-            onClick={() => setShowNewRule(!showNewRule)}
-            className="btn-primary text-xs"
+            disabled={!canManage}
+            onClick={() => {
+              setEditingRuleName(null)
+              setRuleName('')
+              setRuleDesc('')
+              setShowNewRule(!showNewRule)
+            }}
+            className="btn-primary text-xs disabled:opacity-50"
           >
             <Plus className="h-4 w-4" aria-hidden="true" /> Thêm Quy tắc Đối soát
           </button>
@@ -475,13 +535,19 @@ export default function PolicyConfigPage() {
 
         {showNewRule && (
           <form onSubmit={handleSaveRule} className="border-b border-slate-100 bg-sky-50/40 p-5">
+            {editingRuleName && (
+              <div className="mb-3 text-xs font-bold text-sky-900">
+                Đang chỉnh sửa Quy tắc Đối soát: <code className="font-mono">{editingRuleName}</code>
+              </div>
+            )}
             <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
               <input
                 type="text"
                 value={ruleName}
                 onChange={(e) => setRuleName(e.target.value)}
+                readOnly={Boolean(editingRuleName)}
                 placeholder="Tên Rule (VD: TCB-Fast-Match)"
-                className="input-base"
+                className={`input-base ${editingRuleName ? 'bg-slate-100 text-slate-600' : ''}`}
                 required
               />
               <select
@@ -530,11 +596,18 @@ export default function PolicyConfigPage() {
                 className="input-base flex-1 py-1.5 text-xs"
               />
               <div className="flex gap-2">
-                <button type="button" onClick={() => setShowNewRule(false)} className="btn-secondary text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowNewRule(false)
+                    setEditingRuleName(null)
+                  }}
+                  className="btn-secondary text-xs"
+                >
                   Hủy
                 </button>
-                <button type="submit" className="btn-primary text-xs">
-                  Lưu lên ERPNext
+                <button type="submit" disabled={!canManage} className="btn-primary text-xs disabled:opacity-50">
+                  {editingRuleName ? 'Cập nhật Rule lên ERPNext' : 'Lưu lên ERPNext'}
                 </button>
               </div>
             </div>
@@ -551,7 +624,8 @@ export default function PolicyConfigPage() {
                 <th className="table-header-cell text-right">Min Conf</th>
                 <th className="table-header-cell text-right">Sai số</th>
                 <th className="table-header-cell">Auto-Submit</th>
-                <th className="table-header-cell pr-6">Trạng thái</th>
+                <th className="table-header-cell">Trạng thái</th>
+                <th className="table-header-cell pr-6 text-right">Thao tác</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -580,8 +654,9 @@ export default function PolicyConfigPage() {
                   <td className="px-4 py-3.5">
                     <button
                       type="button"
+                      disabled={!canManage}
                       onClick={() => toggleRuleField(r, 'auto_submit')}
-                      className={`cursor-pointer whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-semibold transition ${
+                      className={`cursor-pointer whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${
                         r.auto_submit
                           ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                           : 'border-slate-200 bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -590,11 +665,12 @@ export default function PolicyConfigPage() {
                       {r.auto_submit ? 'Auto-Batch: BẬT' : 'Duyệt tay'}
                     </button>
                   </td>
-                  <td className="py-3.5 pl-4 pr-6">
+                  <td className="px-4 py-3.5">
                     <button
                       type="button"
+                      disabled={!canManage}
                       onClick={() => toggleRuleField(r, 'enabled')}
-                      className={`cursor-pointer whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-semibold transition ${
+                      className={`cursor-pointer whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${
                         r.enabled
                           ? 'border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100'
                           : 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
@@ -602,6 +678,28 @@ export default function PolicyConfigPage() {
                     >
                       {r.enabled ? 'Đang bật' : 'Đã tắt'}
                     </button>
+                  </td>
+                  <td className="py-3.5 pl-4 pr-6 text-right">
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={!canManage}
+                        onClick={() => handleStartEditRule(r)}
+                        className="rounded-lg border border-slate-200 p-1.5 text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+                        title="Chỉnh sửa quy tắc đối soát"
+                      >
+                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!canManage}
+                        onClick={() => handleDeleteRule(r.rule_name)}
+                        className="rounded-lg border border-rose-200 p-1.5 text-rose-600 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-40"
+                        title="Xóa quy tắc đối soát khỏi ERPNext"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -626,20 +724,40 @@ export default function PolicyConfigPage() {
               </p>
             </div>
           </div>
-          <button type="button" onClick={() => setShowNewDoc((v) => !v)} className="btn-emerald text-xs">
+          <button
+            type="button"
+            disabled={!canManage}
+            onClick={() => {
+              setEditingDocCode(null)
+              setDocCode('')
+              setDocTitle('')
+              setDocCustomer('')
+              setDocKeywords('')
+              setDocExcerpt('')
+              setDocFile(null)
+              setShowNewDoc((v) => !v)
+            }}
+            className="btn-emerald text-xs disabled:opacity-50"
+          >
             <Plus className="h-4 w-4" aria-hidden="true" /> Thêm / Tải lên Tài liệu RAG
           </button>
         </div>
 
         {showNewDoc && (
           <form onSubmit={handleSavePolicyDoc} className="space-y-3 border-b border-slate-100 bg-emerald-50/30 p-5">
+            {editingDocCode && (
+              <div className="text-xs font-bold text-emerald-900">
+                Đang chỉnh sửa Tài liệu RAG: <code className="font-mono">{editingDocCode}</code>
+              </div>
+            )}
             <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
               <input
                 type="text"
                 value={docCode}
                 onChange={(e) => setDocCode(e.target.value)}
+                readOnly={Boolean(editingDocCode)}
                 placeholder="Mã tài liệu (VD: HD-AP-2026-D4)"
-                className="input-base font-mono text-xs"
+                className={`input-base font-mono text-xs ${editingDocCode ? 'bg-slate-100 text-slate-600' : ''}`}
                 required
               />
               <input
@@ -705,11 +823,18 @@ export default function PolicyConfigPage() {
                   />
                 </div>
                 <div className="mt-3 flex justify-end gap-2">
-                  <button type="button" onClick={() => setShowNewDoc(false)} className="btn-secondary text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowNewDoc(false)
+                      setEditingDocCode(null)
+                    }}
+                    className="btn-secondary text-xs"
+                  >
                     Hủy
                   </button>
-                  <button type="submit" className="btn-emerald text-xs">
-                    Lưu vào ERPNext
+                  <button type="submit" disabled={!canManage} className="btn-emerald text-xs disabled:opacity-50">
+                    {editingDocCode ? 'Cập nhật lên ERPNext' : 'Lưu vào ERPNext'}
                   </button>
                 </div>
               </div>
@@ -746,8 +871,9 @@ export default function PolicyConfigPage() {
               <div className="flex shrink-0 items-center gap-2">
                 <button
                   type="button"
+                  disabled={!canManage}
                   onClick={() => handleToggleDocEnabled(d)}
-                  className={`cursor-pointer rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+                  className={`cursor-pointer rounded-full border px-2.5 py-0.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-60 ${
                     d.enabled
                       ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
                       : 'border-slate-200 bg-slate-100 text-slate-500'
@@ -757,8 +883,18 @@ export default function PolicyConfigPage() {
                 </button>
                 <button
                   type="button"
+                  disabled={!canManage}
+                  onClick={() => handleStartEditDoc(d)}
+                  className="rounded-lg border border-slate-200 p-1.5 text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+                  title="Chỉnh sửa nội dung tài liệu RAG"
+                >
+                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  disabled={!canManage}
                   onClick={() => handleDeletePolicyDoc(d.doc_code || d.doc_id)}
-                  className="rounded-lg border border-rose-200 p-1.5 text-rose-600 transition hover:bg-rose-50"
+                  className="rounded-lg border border-rose-200 p-1.5 text-rose-600 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-40"
                   title="Xóa tài liệu khỏi ERPNext"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />

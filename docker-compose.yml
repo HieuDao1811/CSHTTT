@@ -92,6 +92,7 @@ services:
           echo "Site ${ERPNEXT_SITE:-erp.local} already exists, skipping creation.";
         fi;
         bench --site ${ERPNEXT_SITE:-erp.local} set-config developer_mode 1;
+        bench --site ${ERPNEXT_SITE:-erp.local} set-config host_name "http://frontend:8080";
         bench --site ${ERPNEXT_SITE:-erp.local} clear-cache;
 
   backend:

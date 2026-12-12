@@ -84,7 +84,7 @@ def portal_list_customers():
 
 def _build_customer_portal_payload(customer_name: str, scoped_invoice: Optional[str] = None):
     invs = [i for i in get_sales_invoices(include_schedule=True) if i["customer"] == customer_name]
-    if scoped_invoice and not settings.demo_mode:
+    if scoped_invoice:
         invs = [i for i in invs if i["name"] == scoped_invoice]
     fups = erp.get_all(
         "Debt Follow Up",

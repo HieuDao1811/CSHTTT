@@ -290,6 +290,30 @@ def import_bank_statement_file(
     else:
         raise ValueError("Định dạng file không hỗ trợ. Vui lòng tải lên file sao kê .csv hoặc .xlsx.")
     res["source_file"] = filename
+
+    # Archive original bank statement file into Frappe Private Files (`File` DocType, is_private=1)
+    private_file_info: Optional[Dict[str, Any]] = None
+    try:
+        upload_fn = getattr(erp, "upload_private_file", None)
+        if callable(upload_fn):
+            uploaded = upload_fn(
+                filename=filename,
+                content=raw_bytes,
+                doctype="Company",
+                docname=settings.company_name,
+                is_private=1,
+            )
+            if isinstance(uploaded, dict) and uploaded.get("file_url"):
+                private_file_info = {
+                    "name": uploaded.get("name"),
+                    "file_name": uploaded.get("file_name") or filename,
+                    "file_url": uploaded.get("file_url"),
+                    "is_private": 1,
+                    "erpnext_url": f"{settings.erpnext_url}/app/file/{uploaded.get('name')}" if uploaded.get("name") else f"{settings.erpnext_url}/app/file",
+                }
+    except Exception as exc:
+        logger.debug("Optional Frappe Private File archival skipped for %s: %s", filename, exc)
+    res["private_file"] = private_file_info
     return res
 
 
